@@ -14,7 +14,7 @@ const humanKey = key => key.replace(/_/g, ' ').replace(/^./, char => char.toUppe
 const roleName = id => state.index.roles.find(role => role.id === id)?.name || shortRole[id] || humanKey(id);
 const marketInfo = id => state.index.markets.find(market => market.id === id);
 const marketLabel = market => ({'^GSPC': 'S&P 500', FTSE100: 'FTSE 100', GDAXI: 'DAX', CACT: 'CAC All-Tradable', STOXX: 'STOXX Europe 600', 'CBU0.L': 'CBU0.L'}[market.id] || market.name);
-const scoredRoles = () => state.index.roles.filter(role => role.id !== 'news_assistant');
+const scoredRoles = () => state.index.roles.filter(role => role.scored);
 const metricFor = (market, role) => state.index.metrics.find(row => row.market === market && row.agent === role);
 const observedLabel = label => number(label) === 1 ? 'Observed anomaly' : number(label) === 0 ? 'No observed anomaly' : 'No saved label';
 const badge = label => number(label) === 1 ? '<span class="badge anomaly">Observed anomaly</span>' : number(label) === 0 ? '<span class="badge">No observed anomaly</span>' : '<span class="badge">No saved label</span>';
@@ -54,7 +54,7 @@ function performanceClass(value, values) {
 }
 
 function paperComparison(market) {
-  const name = ({CACT: 'CACT', 'CBU0.L': 'CBU0.L'})[market.id] || marketLabel(market);
+  const name = market.name;
   return state.index.comparison.filter(row => row.market === name);
 }
 
@@ -67,6 +67,8 @@ function setOptions(element, rows, valueKey = 'id', labelKey = 'name') {
 }
 
 async function showView(view, focus = true) {
+  const openAlerts = view === 'alerts';
+  if (openAlerts) { view = 'overview'; $('alert-analysis').open = true; }
   if (!['overview', 'markets', 'cases', 'library'].includes(view)) view = 'overview';
   state.view = view;
   closeDayPopover();
@@ -81,6 +83,7 @@ async function showView(view, focus = true) {
     if (view === 'markets') await setAnalysis(state.analysis);
     if (view === 'cases') await renderCases();
     if (view === 'library') await renderGallery();
+    if (openAlerts) $('alert-analysis').scrollIntoView();
   } catch (error) { showError(error); }
 }
 
@@ -95,7 +98,7 @@ function renderOverview() {
 
 function renderMetricMatrix() {
   const metric = $('overview-metric').value;
-  $('metric-definition').textContent = metricNotes[metric] + ' Emphasis follows the paper’s ten-model comparison within each market.';
+  $('metric-definition').textContent = metricNotes[metric] + ' Emphasis follows the paper’s nine-model comparison within each market.';
   const roles = scoredRoles();
   $('role-matrix').innerHTML = `<table class="matrix-table performance-table"><thead><tr><th scope="col">Market</th>${roles.map(role => `<th scope="col" title="${escapeText(role.name)}">${escapeText(shortRole[role.id] || role.name)}</th>`).join('')}</tr></thead><tbody>${state.index.markets.map(market => `<tr><td><button type="button" class="market-link" data-market="${escapeText(market.id)}" title="${escapeText(market.name)}">${escapeText(marketLabel(market))}</button></td>${roles.map(role => { const value = number(metricFor(market.id, role.id)?.[metric]); const shade = value === null ? 'missing' : performanceClass(value, paperComparison(market).map(row => row[metric === 'roc_auc' ? 'auc' : metric])); return `<td class="${shade}"><button type="button" class="metric-cell" data-market="${escapeText(market.id)}" data-metric-role="${escapeText(role.id)}" aria-label="${escapeText(`${market.name}, ${role.name}, ${metricNames[metric]} ${fixed(value)}. Open score timeline.`)}">${value === null ? '—' : fixed(value)}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
   $('supervisor-metric-label').textContent = `${metricNames[metric]} · Full sample`;
@@ -305,8 +308,9 @@ async function renderCaseDetail() {
   if (!record) { $('case-detail').innerHTML = '<div class="panel empty">No case matches these filters. Clear the search or choose another outcome.</div>'; return; }
   if (!record.agents.some(agent => agent.id === state.caseRole)) state.caseRole = record.agents[0]?.id;
   const agent = record.agents.find(item => item.id === state.caseRole), recordMarket = state.caseMarket;
-  $('case-detail').innerHTML = `<section class="panel"><div class="case-heading"><div><h2>${escapeText(dateText(record.target_date))}</h2><p>${escapeText(marketInfo(state.caseMarket).name)} · Information cutoff: ${escapeText(dateText(record.information_cutoff))}</p></div>${badge(record.label)}</div><div class="case-scores">${scoredRoles().map(role => `<div class="case-score"><span>${escapeText(shortRole[role.id] || role.name)}</span><strong>${fixed(record.scores?.[role.id], 4)}</strong><span>Threshold ${fixed(record.thresholds?.[role.id], 4)}</span></div>`).join('')}</div></section><section class="panel"><div class="role-tabs" role="group" aria-label="Read a role report">${record.agents.map(item => `<button type="button" data-role="${escapeText(item.id)}" aria-pressed="${item.id === state.caseRole}">${escapeText(shortRole[item.id] || item.name)}</button>`).join('')}</div><div class="agent-meta"><h3>${escapeText(agent?.name || 'Saved role')}</h3><span class="model-tag">${escapeText(agent?.model || 'Model not recorded')}</span></div><div id="agent-output"></div><details class="agent-details"><summary>Read the role prompt</summary><p id="prompt-note" class="hint"></p><div id="agent-prompts"></div></details><details class="agent-details"><summary>Inspect the masked input</summary><p class="hint">Input fields are presented for the paper workflow. Private values are shown as <code>[...]</code>; obsolete non-paper fields are omitted.</p><pre id="agent-input"></pre></details></section><section class="panel"><div class="section-header"><div><h2>Saved input charts</h2><p>Three input charts captured for this target date.</p></div></div><div id="case-charts" class="input-chart-grid"></div></section>`;
-  $('agent-output').append(renderValue(agent?.output));
+  $('case-detail').innerHTML = `<section class="panel"><div class="case-heading"><div><h2>${escapeText(dateText(record.target_date))}</h2><p>${escapeText(marketInfo(state.caseMarket).name)} · Previous trading session close · ${escapeText(record.information_cutoff_utc)}</p></div>${badge(record.label)}</div><div class="case-scores">${scoredRoles().map(role => `<div class="case-score"><span>${escapeText(shortRole[role.id] || role.name)}</span><strong>${fixed(record.scores?.[role.id], 4)}</strong><span>Threshold ${fixed(record.thresholds?.[role.id], 4)}</span></div>`).join('')}</div></section><section class="panel"><div class="role-tabs" role="group" aria-label="Read a role report">${record.agents.map(item => `<button type="button" data-role="${escapeText(item.id)}" aria-pressed="${item.id === state.caseRole}">${escapeText(shortRole[item.id] || item.name)}</button>`).join('')}</div><div class="agent-meta"><h3>${escapeText(agent?.name || 'Saved role')}</h3><span class="model-tag">${escapeText(agent?.model || 'Model not recorded')}</span></div><div id="agent-output"></div><details class="agent-details"><summary>Read the role prompt</summary><p id="prompt-note" class="hint"></p><div id="agent-prompts"></div></details><details class="agent-details"><summary>Inspect the masked input</summary><p class="hint">Private values are shown as <code>[...]</code>.</p><pre id="agent-input"></pre></details></section><section class="panel"><div class="section-header"><div><h2>Saved input charts</h2><p>Three input charts captured for this target date.</p></div></div><div id="case-charts" class="input-chart-grid"></div></section>`;
+  $('agent-output').append(renderValue(agent?.output || {}));
+  appendCaseAudit(record, recordMarket).catch(showError);
   $('agent-input').textContent = JSON.stringify(agent?.input ?? null, null, 2);
   const charts = record.charts || [];
   $('case-charts').innerHTML = charts.length ? charts.map((chart, index) => `<button type="button" class="input-chart" data-chart-index="${index}"><img src="${escapeText(localPath(chart.src))}" alt="${escapeText(chart.title || `Input chart ${index + 1}`)}" loading="lazy"><span>${escapeText(chart.title || `Input chart ${index + 1}`)}</span></button>`).join('') : '<p class="empty">No input chart is included for this saved case.</p>';
@@ -321,10 +325,10 @@ async function renderCaseDetail() {
 }
 
 async function renderGallery() {
-  if (!state.figures.length) state.figures = await readJSON('../Figures/manifest.json');
+  if (!state.figures.length) state.figures = await readJSON('data/revision/figures.json');
   const group = $('figure-filter').value;
-  const figures = state.figures.map((figure, index) => { const filename = (figure.submission_file || figure.file.split('/').at(-1)).replace(/\.png$/i, ''); const name = figure.display_name || filename; const category = figure.category || (/Figure (01|05|06)\b/.test(filename) ? 'method' : /Figure (02|03|04|07)\b/.test(filename) ? 'inputs' : 'results'); return {...figure, index, name, category}; }).filter(figure => group === 'all' || figure.category === group);
-  $('figure-gallery').innerHTML = figures.map(figure => `<button type="button" class="figure-card" data-figure="${figure.index}"><img src="${escapeText(localPath('../' + figure.file + '?v=' + figure.sha256))}" alt="${escapeText(figure.name)}" loading="lazy"><span class="figure-label"><strong>${escapeText(figure.name)}</strong><small>${{method: 'Method', results: 'Results', inputs: 'Input example'}[figure.category]} · Saved manuscript figure</small></span></button>`).join('');
+  const figures = state.figures.map((figure, index) => ({...figure, index})).filter(figure => group === 'all' || figure.category === group);
+  $('figure-gallery').innerHTML = figures.map(figure => `<button type="button" class="figure-card" data-figure="${figure.index}"><img src="${escapeText(localPath(figure.file + '?v=' + figure.sha256))}" alt="${escapeText(figure.display_name)}" loading="lazy"><span class="figure-label"><strong>${escapeText(figure.display_name)}</strong><small>${{method: 'Method', results: 'Results', inputs: 'Input example'}[figure.category]}</small></span></button>`).join('');
 }
 
 function openFigure(src, title, caption = 'Saved research image. The original file is unchanged.') {
@@ -376,7 +380,8 @@ function showDayTooltip(record, market, role, event, secondRole = null) {
 function savedExcerpt(record, role) {
   for (const id of [role, 'decision_supervisor']) {
     const agent = record.agents.find(item => item.id === id), report = agent?.output?.report;
-    const text = agent?.output?.assessment?.summary || (typeof report === 'string' ? report : report?.summary || report?.assessment?.summary || report?.rationale || report?.conclusion || report?.evidence);
+    const candidates = [agent?.output?.assessment_summary, agent?.output?.assessment?.summary, agent?.output?.outlook, typeof report === 'string' ? report : report?.summary, report?.rationale, report?.conclusion, report?.evidence];
+    const text = candidates.find(value => typeof value === 'string' && /[a-z]/i.test(value));
     if (typeof text === 'string' && text.trim()) { const clean = text.replace(/\s+/g, ' ').trim(); return {role: agent.name || roleName(id), text: clean.length > 240 ? clean.slice(0, 240).replace(/\s+\S*$/, '').trimEnd() + '…' : clean}; }
   }
   return {role: roleName(role), text: 'Open the day details to read the structured saved response.'};
@@ -390,6 +395,7 @@ function showDayPopover(record, market, role, event, secondRole = null) {
   $('day-popover-market').textContent = marketInfo(market).name;
   $('day-popover-title').textContent = dateText(record.target_date);
   $('day-popover-values').innerHTML = dayValues(record, role, secondRole).map(([label, value]) => `<div><span>${escapeText(label)}</span><strong>${escapeText(value)}</strong></div>`).join('') + `<div><span>Information cutoff</span><strong>${escapeText(dateText(record.information_cutoff))}</strong></div>`;
+  appendPopoverTiming(record, market);
   $('day-popover-summary').replaceChildren();
   const label = document.createElement('strong'); label.className = 'excerpt-label'; label.textContent = `${excerpt.role} · Saved excerpt`;
   $('day-popover-summary').append(label);
@@ -519,7 +525,7 @@ async function openMonth(cell) {
   window.scrollTo({top: 0});
 }
 
-const comparisonNames = {decision_supervisor: 'Decision Supervisor', lstm_ind: 'LSTM-IND', lstm_news: 'LSTM-(IND+NEWS)', logistic_ind: 'Logistic-IND', logistic_news: 'Logistic-(IND+NEWS)', gjr_garch: 'GJR-GARCH'};
+const comparisonNames = {};
 const outcomeNames = {tp: 'TP · alert + anomaly', fn: 'FN · no alert + anomaly', fp: 'FP · alert + no anomaly', tn: 'TN · no alert + no anomaly'};
 
 function decisionOutcome(label, prediction) {
@@ -540,20 +546,21 @@ async function renderComparison(reset = false) {
   $('comparison-status').hidden = false;
   $('comparison-status').textContent = 'Loading saved model scores…';
   try {
-    const [data, benchmarks] = await Promise.all([loadMarket(market), state.benchmarks || readJSON('data/benchmarks.json')]);
+    const data = await loadMarket(market);
     if (loadId !== state.loadId) return;
-    state.benchmarks = benchmarks;
-    const benchmark = benchmarks.markets.find(item => item.id === market);
-    if (!benchmark) throw new Error('No saved benchmark data are available for this market.');
-    state.comparisonModels = [{id: 'decision_supervisor', standardization: benchmark.standardization.decision_supervisor}, ...benchmark.models];
-    const lookup = new Map(benchmark.models.map(model => [model.id, new Map(model.records.map(row => [row.target_date, row]))]));
-    state.comparisonAll = data.records.filter(record => benchmark.models.every(model => lookup.get(model.id).has(record.target_date))).map(record => ({...record, models: Object.fromEntries(state.comparisonModels.map(model => [model.id, model.id === 'decision_supervisor' ? {score: record.scores.decision_supervisor, threshold: record.thresholds.decision_supervisor, prediction: record.predictions.decision_supervisor, label: record.label} : lookup.get(model.id).get(record.target_date)]))}));
+    await prepareRevisionComparison(data, market, loadId);
+    if (loadId !== state.loadId) return;
     const first = data.records[0]?.target_date || '', last = data.records.at(-1)?.target_date || '';
     if (state.comparisonMarket !== market || reset) {
       const initial = state.comparisonMarket === null && market === '^GSPC' && !reset;
       $('comparison-start').value = initial ? '2025-04-01' : first;
       $('comparison-end').value = initial ? '2025-04-14' : last;
       state.comparisonFilter = null; state.comparisonPoint = 0;
+    }
+    if (state.comparisonMarket !== market) {
+      $('alerts-market').value = $('ranking-market').value = market;
+      if ($('ranking-panel').open) renderRanking();
+      if ($('alert-analysis').open) renderAlerts(true).catch(showError);
     }
     state.comparisonMarket = market;
     $('comparison-start').min = $('comparison-end').min = first;
@@ -567,11 +574,13 @@ async function renderComparison(reset = false) {
     }
     state.comparisonRange = {market, start, end};
     state.comparisonRows = state.comparisonAll.filter(row => (!start || row.target_date >= start) && (!end || row.target_date <= end));
+    renderComparisonSample();
     $('comparison-title').textContent = `${marketLabel(marketInfo(market))} · ${$('comparison-scale').value === 'raw' ? 'Raw scores' : 'Paper z-scores'}`;
     const rows = state.comparisonRows, anomalies = rows.filter(row => number(row.label) === 1).length;
     $('comparison-scope').textContent = rows.length ? `${dateText(rows[0].target_date)} – ${dateText(rows.at(-1).target_date)} · ${rows.length} target dates · ${anomalies} observed anomalies` : 'No saved target dates in this range';
-    $('comparison-scale-note').textContent = $('comparison-scale').value === 'raw' ? 'Supervisor: uncalibrated risk score. Benchmarks: model probabilities. All thresholds update from earlier resolved cases using the same sequential F1 rule. Date filters preserve saved thresholds.' : 'z = (score − full-period mean) / full-period standard deviation (ddof = 0). Score and threshold use the same saved constants. All thresholds use the same sequential F1 rule. Date filters preserve saved thresholds.';
-    const comparisonLabel = marketInfo(market).comparison_name;
+    $('comparison-scale-note').textContent = $('comparison-scale').value === 'raw' ? 'LLM outputs are uncalibrated risk scores. New baseline decisions are available under the common policies.' : 'Retrospective display only: z = (score − full-period mean) / population standard deviation. Date filters do not refit these constants or alter model inputs.';
+
+    const comparisonLabel = marketInfo(market).name;
     if (comparisonLabel) { $('benchmark-market').value = comparisonLabel; renderBenchmark(); }
     renderComparisonOutcomes();
     filterComparisonDates();
@@ -632,7 +641,7 @@ function drawComparison() {
     let scorePath='',thresholdPath='',previousScore=null,previousThreshold=null;
     rows.forEach(row => { const values=row.models[model.id], score=comparisonValue(values?.score,model), threshold=comparisonValue(values?.threshold,model); if(score!==null) scorePath+=`${previousScore===null?'M':'L'}${x(row.target_date)},${y(score,panel)} `; previousScore=score; if(threshold!==null) thresholdPath+=previousThreshold===null?`M${x(row.target_date)},${y(threshold,panel)} `:`H${x(row.target_date)}V${y(threshold,panel)} `; previousThreshold=threshold; });
     svg+=`<path d="${thresholdPath}" class="chart-threshold"></path><path d="${scorePath}" fill="none" stroke="${model.id==='decision_supervisor'?'#4169E1':'#555F6B'}" stroke-width="1.5"></path>`;
-    rows.forEach(row => { const score=comparisonValue(row.models[model.id]?.score,model), outcome=decisionOutcome(row.label,row.models[model.id]?.prediction); if(score===null)return; const px=x(row.target_date),py=y(score,panel); if(outcome!=='tn'||rows.length<=40)svg+=outcomeMarker(outcome,px,py,rows.length<=40?4:2.6,model.id==='decision_supervisor'?'#4169E1':'#555F6B'); if(state.comparisonFilter?.model===model.id&&outcome===state.comparisonFilter.outcome)svg+=`<circle cx="${px}" cy="${py}" r="6" fill="none" stroke="#111" stroke-width="1"></circle>`; if(rows.length===1){ svg+=`<line class="chart-threshold" x1="${px-12}" x2="${px+12}" y1="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}" y2="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}"></line>`; } });
+    rows.forEach(row => { const score=comparisonValue(row.models[model.id]?.score,model), outcome=decisionOutcome(row.label,row.models[model.id]?.prediction); if(score===null)return; const px=x(row.target_date),py=y(score,panel); if(outcome!=='tn'||rows.length<=40)svg+=outcomeMarker(outcome,px,py,rows.length<=40?4:2.6,model.id==='decision_supervisor'?'#4169E1':'#555F6B'); if(state.comparisonFilter?.model===model.id&&outcome===state.comparisonFilter.outcome)svg+=`<circle cx="${px}" cy="${py}" r="6" fill="none" stroke="#111" stroke-width="1"></circle>`; if(rows.length===1 && comparisonValue(row.models[model.id]?.threshold,model)!==null){ svg+=`<line class="chart-threshold" x1="${px-12}" x2="${px+12}" y1="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}" y2="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}"></line>`; } });
     svg+=`<rect class="chart-spine" x="${left}" y="${panelTop}" width="${width-left-right}" height="${panelHeight}"></rect><rect x="${left+5}" y="${panelTop+3}" width="${model.id==='lstm_news'?147:153}" height="18" fill="white" opacity=".95"></rect><text class="comparison-model" x="${left+8}" y="${panelTop+16}">${comparisonNames[model.id]}</text>`;
   });
   svg+=`<text x="${left}" y="${lane-6}" font-weight="700">Observed outcome</text>${width>=500 ? `<rect x="${width-right-238}" y="${lane-14}" width="6" height="9" fill="#B43C4B"></rect><text x="${width-right-227}" y="${lane-6}">Anomaly</text><rect x="${width-right-149}" y="${lane-14}" width="6" height="9" fill="#89929D"></rect><text x="${width-right-138}" y="${lane-6}">No observed anomaly</text>` : ''}`;
@@ -675,6 +684,7 @@ function showComparisonPopover(row,event) {
   if(!row)return;
   showDayPopover(row,state.comparisonMarket,'decision_supervisor',event);
   $('day-popover-values').innerHTML=`<div class="popover-comparison"><p>${observedLabel(row.label)} · Information cutoff ${escapeText(dateText(row.information_cutoff))}</p>${comparisonTable(row)}${$('comparison-scale').value==='standardized'?'<p class="hint">Table shows paper z-scores; original saved values are unchanged.</p>':''}</div>`;
+  appendPopoverTiming(row, state.comparisonMarket);
   floatAt($('day-popover'),event);
 }
 
@@ -735,6 +745,7 @@ async function initialise() {
     $('timeline-role').value = 'decision_supervisor';
     const comparisons = [...new Set(state.index.comparison.map(row => row.market))].map(name => ({id: name, name}));
     setOptions($('benchmark-market'), comparisons);
+    await initialiseRevision();
     renderOverview();
 
     $('load-status').hidden = true;
@@ -800,7 +811,7 @@ $('case-detail').addEventListener('click', event => {
   if (chartButton) { const record = state.caseMatches.find(row => row.target_date === state.caseDate), chart = record.charts[Number(chartButton.dataset.chartIndex)]; openFigure(chart.src, `${record.target_date} · ${chart.title || 'Input chart'}`, 'Input chart captured for this target date.'); }
 });
 $('figure-filter').addEventListener('change', () => renderGallery().catch(showError));
-$('figure-gallery').addEventListener('click', event => { const button = event.target.closest('[data-figure]'); if (button) { const figure = state.figures[Number(button.dataset.figure)]; openFigure('../' + figure.file + '?v=' + figure.sha256, figure.display_name || (figure.submission_file || figure.file.split('/').at(-1)).replace(/\.png$/i, ''), figure.public_redaction || 'Saved manuscript figure.'); } });
+$('figure-gallery').addEventListener('click', event => { const button = event.target.closest('[data-figure]'); if (button) { const figure = state.figures[Number(button.dataset.figure)]; openFigure(figure.file + '?v=' + figure.sha256, figure.display_name, figure.public_redaction || ''); } });
 $('figure-close').addEventListener('click', () => $('figure-dialog').close());
 $('figure-dialog').addEventListener('click', event => { if (event.target === $('figure-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
 let resizeTimer;

@@ -6,8 +6,9 @@
   <meta name="description" content="Explore the saved FINDER-LLM research results, market scores, role reports, and manuscript figures.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://raw.githubusercontent.com; connect-src 'self'; object-src 'none'; base-uri 'none'">
   <title>FINDER-LLM · Research explorer</title>
-  <link rel="stylesheet" href="style.css?v=20261103-paper-style">
-  <script src="app.js?v=20261103-paper-style" defer></script>
+  <link rel="stylesheet" href="style.css">
+  <script src="revision.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to results</a>
@@ -26,24 +27,48 @@
     <div id="load-status" class="loading" role="status">Loading the saved research results…</div>
     <div id="error" class="notice error" role="alert" hidden></div>
     <section id="view-overview" class="view" aria-labelledby="overview-title" hidden>
-      <div class="page-heading"><div><h1 id="overview-title">Model comparison</h1><p class="subtitle">Decision Supervisor, LSTM, Logistic, and GJR-GARCH · Full paper evaluation sample</p></div></div>
+      <div class="page-heading"><div><h1 id="overview-title">Model comparison</h1><p class="subtitle">Daily risk scores, alert thresholds, and observed outcomes across six markets</p></div></div>
       <div class="filter-bar"><label>Market<select id="comparison-market"></select></label><label>Score scale<select id="comparison-scale"><option value="raw">Raw score</option><option value="standardized">Paper z-score</option></select></label><label>From target date<input id="comparison-start" type="date"></label><label>To target date<input id="comparison-end" type="date"></label><button type="button" class="text-button" id="comparison-reset">Full period</button><button type="button" class="text-button" id="comparison-april">1–14 Apr 2025 · S&amp;P 500</button></div>
+      <details class="comparison-options"><summary>Models and alert policy</summary>
+      <fieldset class="model-picker"><legend>Models in the timeline</legend><div id="comparison-models"></div></fieldset>
+        <div class="filter-bar"><label>Alert policy<select id="comparison-policy"><option value="saved">Original saved decisions</option><option value="fixed_warmup_f1">Common fixed F1</option><option value="expanding_past_f1">Common expanding F1</option><option value="expanding_score_quantile_95">Common historical 95th percentile</option></select></label></div><p id="comparison-policy-note" class="source-note"></p>
+      </details>
       <div id="comparison-status" class="loading" role="status" hidden></div>
       <section class="panel comparison-panel"><div class="section-header"><div><h2 id="comparison-title">Aligned score histories</h2><p id="comparison-scope"></p></div></div>
-        <div class="legend comparison-legend"><span><i class="line score"></i>Supervisor</span><span><i class="line benchmark"></i>LSTM-IND</span><span><i class="line benchmark"></i>LSTM-(IND+NEWS)</span><span><i class="line benchmark"></i>Logistic-IND</span><span><i class="line benchmark"></i>Logistic-(IND+NEWS)</span><span><i class="line benchmark"></i>GJR-GARCH</span><span><i class="line threshold"></i>Saved threshold</span></div>
+        <div class="legend comparison-legend"><span><i class="line score"></i>Supervisor</span><span><i class="line benchmark"></i>Comparison models</span><span><i class="line threshold"></i>Alert threshold</span></div>
         <div class="legend outcome-legend"><span><i class="marker tp"></i>TP · alert + anomaly</span><span><i class="marker fn">×</i>FN · no alert + anomaly</span><span><i class="marker fp"></i>FP · alert + no anomaly</span><span><i class="marker tn"></i>TN · no alert + no anomaly</span></div>
         <div id="comparison-chart"></div><div class="chart-navigation"><label for="comparison-date">Target date</label><input id="comparison-date" type="range" min="0" max="0" value="0"><output id="comparison-date-label" for="comparison-date"></output><button type="button" class="secondary" id="comparison-summary">Day summary</button></div><div id="comparison-selected" class="table-wrap"></div><p id="comparison-scale-note" class="source-note"></p>
       </section>
+      <details class="panel supplement"><summary>Metrics for selected dates</summary><div id="comparison-sample" class="table-wrap"></div></details>
       <section class="panel"><div class="section-header"><div><h2>Decisions and observed outcomes</h2><p>Current date range · Select a count to highlight its dates</p></div><button type="button" id="comparison-clear" class="text-button" hidden>Clear outcome filter</button></div><div id="comparison-confusion" class="table-wrap"></div><p id="comparison-filter-label" class="source-note"></p><div id="comparison-matches" class="matched-dates" aria-label="Dates matching the selected outcome"></div></section>
       <section class="panel"><div class="section-header"><div><h2>Scores by observed outcome</h2><p id="distribution-scope">Current date range · Each group sums to 100%</p></div></div><div class="legend"><span><i class="line outcome-anomaly"></i>Observed anomaly</span><span><i class="line benchmark news"></i>No observed anomaly</span></div><div id="comparison-distributions" class="distribution-grid"></div></section>
-      <section class="panel"><div class="section-header"><div><h2>Comparison reported in the paper</h2><p>Full evaluation period · Unchanged by date filters</p></div><label class="compact-label">Market<select id="benchmark-market"></select></label></div><div id="benchmark-table" class="table-wrap"></div><p class="source-note">Saved comparison from <code>reported_comparison.csv</code>. Values retain the paper’s reported precision.</p></section>
+      <section class="panel"><div class="section-header"><div><h2>Comparison reported in the paper</h2><p>Full evaluation period · Unchanged by date filters</p></div><label class="compact-label">Market<select id="benchmark-market"></select></label></div><div id="benchmark-table" class="table-wrap"></div><p class="source-note">Full-period previous-close results for the Supervisor, three specialists, four machine-learning benchmarks, and GJR-GARCH.</p></section>
+      <details class="panel supplement" id="ranking-panel"><summary>Ranking and paired differences</summary><p id="ranking-scope"></p>
+        <div class="filter-bar"><label>Evaluation<select id="ranking-market"></select></label><label>Measure<select id="ranking-metric"><option value="roc_auc">ROC AUC</option><option value="ap">Average precision</option></select></label><label>Saved sample<select id="ranking-scenario"></select></label><label>Compare Supervisor with<select id="ranking-comparator"></select></label></div>
+        <div id="ranking-chart"></div><div id="ranking-difference" class="paired-result" aria-live="polite"></div>
+        <p class="source-note">95% pointwise intervals use market-specific or shared calendar-date block resampling. Event-month exclusions report point estimates.</p>
+        <details><summary>Exact estimates and sample counts</summary><div id="ranking-table" class="table-wrap"></div></details>
+      </details>
+      <details class="panel supplement" id="alert-analysis">
+        <summary>Alert outcomes and resource use</summary>
+      <div class="filter-bar"><label>Market<select id="alerts-market"></select></label></div>
+      <div class="analysis-tabs" role="group" aria-label="Alert analysis"><button data-alert-tab="events" aria-pressed="true">All events</button><button data-alert-tab="policies" aria-pressed="false">Alert policies</button><button data-alert-tab="resources" aria-pressed="false">Resource use</button></div>
+      <section id="alert-events" class="alert-tab"><div class="filter-bar"><label>Inspect<select id="event-filter"><option value="events">All anomaly dates</option><option value="tp">Detected events</option><option value="fn">Missed events</option><option value="fp">All false alerts</option><option value="fp_near">False alerts near an event</option><option value="fp_far">False alerts away from events</option></select></label><label>Target date<select id="event-date"></select></label><button id="event-prev" type="button">Previous</button><button id="event-next" type="button">Next</button></div>
+        <div id="event-stats" class="stat-strip"></div><section class="panel"><div class="section-header"><div><h2 id="event-heading">Event neighborhood</h2><p id="event-scope"></p></div></div><div class="legend"><span>● TP</span><span>× FN</span><span>▲ FP</span><span>· TN</span><span>Solid: score · Dashed: threshold</span></div><div id="event-chart"></div><div id="event-records" class="table-wrap"></div><p class="source-note">Original Supervisor decisions. Each alert concerns its own target day. Neighboring windows can overlap; totals count each target day once. Near an event means within five assessment dates.</p></section>
+      </section>
+      <section id="alert-policies" class="alert-tab" hidden><div class="filter-bar"><label>Common policy<select id="alerts-policy"><option value="fixed_warmup_f1">Fixed F1</option><option value="expanding_past_f1">Expanding F1</option><option value="expanding_score_quantile_95">Historical 95th percentile</option></select></label><label>Miss cost / false-alert cost<input id="loss-ratio" type="range" min="1" max="50" value="5" step="1"><output id="loss-ratio-value">5</output></label></div><p id="alerts-policy-scope" class="source-note"></p>
+        <section class="panel"><div class="section-header"><div><h2>Monitoring burden</h2><p>Counts per 100 evaluated trading days</p></div></div><div id="burden-chart"></div><div id="burden-table" class="table-wrap"></div></section>
+        <section class="panel"><div class="section-header"><div><h2>Loss under stated costs</h2><p>Scenario loss = false alerts + cost ratio × missed events, per 100 evaluated days</p></div></div><div id="loss-chart"></div><div id="loss-table" class="table-wrap"></div><p class="source-note">The cost ratio is a scenario. Scores and historical policies remain fixed; no trading return or analyst benefit is assumed.</p></section>
+      </section>
+      <section id="alert-resources" class="alert-tab" hidden><div id="resource-stats" class="stat-strip"></div><section class="panel"><div class="section-header"><div><h2>Recorded execution spans</h2><p>Reconstructed component spans per market-day · seconds</p></div></div><div id="resource-chart"></div><div id="resource-table" class="table-wrap"></div><p class="source-note">Retrospective execution records. Historical live completion was not observed. USD costs use recorded token usage and saved prices; an invoice was not available, and some failed requests lack usage.</p></section><details class="panel"><summary>Model snapshots and generation settings</summary><div id="generation-table" class="table-wrap"></div></details></section>
+    </details>
     </section>
 
     <section id="view-markets" class="view" aria-labelledby="markets-title" hidden>
-      <div class="page-heading"><div><h1 id="markets-title">Role results</h1><p class="subtitle">Five published score series · Six market evaluations</p></div></div>
+      <div class="page-heading"><div><h1 id="markets-title">Role results</h1><p class="subtitle">Four published score series · Six market evaluations</p></div></div>
       <div class="analysis-tabs" role="group" aria-label="Role analysis view"><button type="button" data-analysis="overview" aria-pressed="false">Evaluation</button><button type="button" data-analysis="timeline" aria-pressed="true">Score timeline</button><button type="button" data-analysis="agreement" aria-pressed="false">Compare roles</button><button type="button" data-analysis="monthly" aria-pressed="false">Monthly view</button></div>
       <div id="analysis-overview" class="analysis-view" hidden>      <div id="study-stats" class="stat-strip"></div>
-      <section class="panel"><div class="section-header"><div><h2>Role evaluation</h2><p>Full evaluation sample · Five published score series</p></div><label class="compact-label">Metric<select id="overview-metric"><option value="roc_auc">ROC AUC</option><option value="ap">Average precision</option><option value="f1">F1 score</option><option value="mcc">MCC</option></select></label></div><p id="metric-definition" class="definition"></p><div id="role-matrix" class="table-wrap"></div><p class="source-note">Source: <code>market_agent_metrics.csv</code>. Cells link to role histories.</p></section>
+      <section class="panel"><div class="section-header"><div><h2>Role evaluation</h2><p>Full evaluation sample · Four published score series</p></div><label class="compact-label">Metric<select id="overview-metric"><option value="roc_auc">ROC AUC</option><option value="ap">Average precision</option><option value="f1">F1 score</option><option value="mcc">MCC</option></select></label></div><p id="metric-definition" class="definition"></p><div id="role-matrix" class="table-wrap"></div><p class="source-note">Source: <code>market_agent_metrics.csv</code>. Cells link to role histories.</p></section>
       <section class="panel"><div class="section-header"><div><h2>Supervisor by market</h2><p id="supervisor-metric-label">ROC AUC · Full sample</p></div></div><div id="market-bars"></div><p class="hint" id="bar-note"></p></section></div>
       <div id="analysis-timeline" class="analysis-view">
       <div class="filter-bar"><label>Market<select id="timeline-market"></select></label><label>Role<select id="timeline-role"></select></label><label>From target date<input id="timeline-start" type="date"></label><label>To target date<input id="timeline-end" type="date"></label><button type="button" class="text-button" id="reset-dates">Full period</button></div>
@@ -73,10 +98,10 @@
     </section>
 
     <section id="view-library" class="view" aria-labelledby="library-title" hidden>
-      <div class="page-heading"><div><h1 id="library-title">Paper figures</h1><p class="subtitle">Saved manuscript figures</p></div></div>
+      <div class="page-heading"><div><h1 id="library-title">Paper figures</h1><p class="subtitle">Figures from the 30 November 2026 manuscript</p></div></div>
       <div class="section-header gallery-header"><div><h2>Manuscript figures</h2></div><label class="compact-label">Show<select id="figure-filter"><option value="all">All figures</option><option value="method">Method</option><option value="results">Results</option><option value="inputs">Input examples</option></select></label></div><div id="figure-gallery" class="figure-gallery"></div>
     </section>
-    <footer><span>FINDER-LLM · Saved research outputs</span><span id="footer-scope"></span></footer>
+    <footer><span>FINDER-LLM · <span id="revision-version"></span></span><span id="footer-scope"></span></footer><details class="snapshot-detail"><summary>Result snapshot</summary><div id="revision-provenance"></div></details>
   </main>
 </div>
 <dialog id="figure-dialog" aria-labelledby="figure-dialog-title"><div class="dialog-bar"><h2 id="figure-dialog-title"></h2><div><button id="figure-close" class="text-button" type="button">Close</button></div></div><img id="figure-large" alt=""><p id="figure-caption" class="hint"></p></dialog>
