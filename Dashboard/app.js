@@ -919,6 +919,7 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape') { cl
 window.addEventListener('scroll', hideTooltip, {capture: true, passive: true});
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+document.querySelector('.skip-link').addEventListener('click', event => { event.preventDefault(); $('main').focus(); });
 $('overview-metric').addEventListener('change', renderMetricMatrix);
 $('benchmark-market').addEventListener('change', renderBenchmark);
 $('role-matrix').addEventListener('click', event => { const button = event.target.closest('[data-market]'); if (button) { $('timeline-market').value = button.dataset.market; if (button.dataset.metricRole) $('timeline-role').value = button.dataset.metricRole; state.market = null; state.analysis = 'timeline'; showView('markets'); } });
@@ -953,6 +954,23 @@ $('figure-gallery').addEventListener('click', event => { const button = event.ta
 $('figure-close').addEventListener('click', () => $('figure-dialog').close());
 $('figure-dialog').addEventListener('click', event => { if (event.target === $('figure-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
 let resizeTimer;
-window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'overview') { if (state.comparisonRows.length) { drawComparison(); renderComparisonPoint(); drawDistributions(); } if ($('event-panel').open) renderAlerts().catch(showError); } if (state.view === 'markets') { closeDayPopover(); hideTooltip(); if (state.analysis === 'overview') renderMetricMatrix(); if (state.analysis === 'timeline' && state.timeline.length) { drawTimeline(); renderPoint(); } if (state.analysis === 'agreement') drawAgreement(); } }, 120); });
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!state.ready) return;
+    if (state.view === 'overview') {
+      if (state.comparisonRows.length) { drawComparison(); renderComparisonPoint(); drawDistributions(); }
+      if ($('event-panel').open) renderAlerts().catch(showError);
+    }
+    if (state.view === 'markets') {
+      closeDayPopover(); hideTooltip();
+      if (state.analysis === 'overview') renderMetricMatrix();
+      if (state.analysis === 'timeline' && state.timeline.length) { drawTimeline(); renderPoint(); }
+      if (state.analysis === 'agreement') drawAgreement();
+    }
+    if (state.view === 'economics' && v7.econTab === 'value') v7RenderValue();
+    if (state.view === 'verification') v7VerificationFamilies(v7.verSummary, $('ver-tolerance').value);
+  }, 120);
+});
 window.addEventListener('hashchange', () => { if (state.index) showView(location.hash.slice(1), false); });
 initialise();

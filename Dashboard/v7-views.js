@@ -151,12 +151,14 @@ function v7Svg(width, height, label, body) {
 }
 
 function v7CostChart(market, cl) {
+  const host = $('rev-costloss-chart'), width = Math.max(240, host.clientWidth || 600);
+  const leftEdge = 45, rightEdge = width - 18, plotWidth = rightEdge - leftEdge;
   const loss = ratio => v7Loss(market, 'supervisor', ratio);
   const counts = Object.values(v7.supplements.economic_value.market_counts);
   const ratios = [...new Set([...Array.from({length: 99}, (_, i) => (i + 1) / 100), ...counts.map(m => m.events / m.n)])].sort((a,b) => a-b);
   const points = ratios.map(c => ({c, ...loss(c)}));
   const top = Math.ceil(100 * Math.max(...points.flatMap(p => [p.ref, p.model]))) / 100;
-  const x = c => 54 + (c - .01) / .98 * 526, y = v => 226 - 177 * v / top;
+  const x = c => leftEdge + (c - .01) / .98 * plotWidth, y = v => 205 - 177 * v / top;
   let body = '';
   for (let i = 1; i < points.length; i++) {
     const a = points[i-1], b = points[i];
@@ -172,53 +174,54 @@ function v7CostChart(market, cl) {
       }
       if (positiveA) right = hi; else left = hi;
     }
-    body += '<rect fill="#E8EDFB" x="' + x(left) + '" y="49" width="' + (x(right)-x(left)) + '" height="177"/>';
+    body += '<rect fill="#E8EDFB" x="' + x(left) + '" y="28" width="' + (x(right)-x(left)) + '" height="177"/>';
   }
   for (let i = 0; i <= 4; i++) {
     const tick = i * top / 4;
-    body += v7Line(54,y(tick),580,y(tick),'#ccc','2 3') + v7Text(48,y(tick)+3,fixed(tick,3),'end');
+    body += v7Line(leftEdge,y(tick),rightEdge,y(tick),'#ccc','2 3') + v7Text(leftEdge-6,y(tick)+3,fixed(tick,3),'end');
   }
-  for (const tick of [.01,.1,.3,.5,.7,.9,.99]) body += v7Text(x(tick),245,fixed(tick,2),'middle');
-  body += v7Text(317,267,'Cost / loss ratio','middle') + v7Text(8,38,'Mean loss (units of L)');
-  const curves = [['model','Supervisor','#4169E1',''],['ref','Best constant action','#111',''],['perfect','Perfect forecast','#6B7887','5 3']];
-  curves.forEach(([key,label,color,dash], i) => {
-    body += v7Line(60+i*170,14,83+i*170,14,color,dash,2) + v7Text(87+i*170,18,label);
+  const ticks = width < 440 ? [.01,.25,.50,.75,.99] : [.01,.1,.3,.5,.7,.9,.99];
+  for (const tick of ticks) body += v7Text(x(tick),226,fixed(tick,2),'middle');
+  body += v7Text((leftEdge+rightEdge)/2,247,'Cost / loss ratio','middle') + v7Text(3,16,'Mean loss (units of L)');
+  const curves = [['model','#4169E1',''],['ref','#111',''],['perfect','#6B7887','5 3']];
+  curves.forEach(([key,color,dash]) => {
     body += '<polyline fill="none" stroke="' + color + '" stroke-width="2" stroke-dasharray="' + (dash || 'none') + '" points="' + points.map(p => x(p.c) + ',' + y(p[key])).join(' ') + '"/>';
   });
-  body += v7Line(x(cl),49,x(cl),226,'#111','2 3') + '<circle cx="' + x(cl) + '" cy="' + y(loss(cl).model) + '" r="4" fill="#4169E1"/>';
-  const host = $('rev-costloss-chart');
-  host.innerHTML = v7Svg(600,280,'Mean loss by cost / loss ratio',body);
+  body += v7Line(x(cl),28,x(cl),205,'#111','2 3') + '<circle cx="' + x(cl) + '" cy="' + y(loss(cl).model) + '" r="4" fill="#4169E1"/>';
+  host.innerHTML = v7Svg(width,258,'Mean loss by cost / loss ratio',body);
   host.onpointermove = event => {
     const svg = host.firstElementChild, pt = new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
-    const c = Math.max(.01, Math.min(.99, Math.round(100 * (.01 + (pt.x-54)/526*.98)) / 100)), p = loss(c);
+    const c = Math.max(.01, Math.min(.99, Math.round(100 * (.01 + (pt.x-leftEdge)/plotWidth*.98)) / 100)), p = loss(c);
     showTooltip('<strong>C/L ' + fixed(c,2) + '</strong>' + table(['Measure','Estimate'], [['Supervisor loss',fixed(p.model,6)],['Best constant loss',fixed(p.ref,6)],['Perfect loss',fixed(p.perfect,6)],['Relative value',fixed(100*p.value,2)+'%']]),event);
   };
   host.onpointerleave = hideTooltip;
 }
 
 function v7Forest(market, cl, rows, intervals) {
+  const host = $('rev-forest-chart'), width = Math.max(240, host.clientWidth || 600);
+  const left = Math.min(154, Math.max(107, width * .31)), right = width - 58;
   const values = rows.flatMap(r => intervals ? [r.lower,r.upper] : [r.live]).map(v => 100*v);
   const low = Math.min(0,...values), high = Math.max(0,...values);
-  const x = v => 154 + 390 * (v-low)/(high-low || 1);
+  const x = v => left + (right-left) * (v-low)/(high-low || 1);
   let body = v7Line(x(0),11,x(0),275,'#111');
   rows.forEach((r,i) => {
     const y = 22 + 29*i, v = 100*(intervals ? r.estimate : r.live);
     const color = r.method === 'supervisor' ? '#4169E1' : '#555F6B';
     const name = v7Model(r.method);
     const tip = name + ' · ' + fixed(v,2) + '%' + (intervals ? ' · 95% CI ' + v7Interval(r.lower,r.upper,100,2) : '');
-    body += '<g tabindex="0" data-tip="' + escapeText(tip) + '"><title>' + escapeText(tip) + '</title><rect x="0" y="' + (y-12) + '" width="599" height="27" fill="transparent"/>' + v7Text(3,y+4,name);
+    body += '<g tabindex="0" data-tip="' + escapeText(tip) + '"><title>' + escapeText(tip) + '</title><rect x="0" y="' + (y-12) + '" width="' + width + '" height="27" fill="transparent"/>' + v7Text(3,y+4,name);
     if (intervals) {
       body += v7Line(x(100*r.lower),y,x(100*r.upper),y,color,'',2);
       for (const bound of [r.lower,r.upper]) body += v7Line(x(100*bound),y-4,x(100*bound),y+4,color);
       body += '<circle cx="' + x(v) + '" cy="' + y + '" r="4" fill="' + color + '"/>';
     } else body += v7Line(x(0),y,x(v),y,color,'',8);
-    body += v7Text(597,y+4,fixed(v,2),'end') + '</g>';
+    body += v7Text(width-3,y+4,fixed(v,2),'end') + '</g>';
   });
-  const ticks = [...new Set([low,0,high])];
+  const ticks = [0];
+  for (const edge of [low, high]) if (Math.abs(x(edge)-x(0)) > 36) ticks.push(edge);
   for (const tick of ticks) body += v7Text(x(tick),288,fixed(tick,1),'middle');
-  body += v7Text(349,312,'Relative economic value (%)','middle');
-  const host = $('rev-forest-chart');
-  host.innerHTML = v7Svg(600,320,'Relative economic value by model',body);
+  body += v7Text((left+right)/2,312,'Relative economic value (%)','middle');
+  host.innerHTML = v7Svg(width,320,'Relative economic value by model',body);
   host.onpointermove = event => {
     const item = event.target.closest('[data-tip]');
     if (item) showTooltip(escapeText(item.dataset.tip),event); else hideTooltip();
@@ -353,14 +356,16 @@ function v7RenderFlags() {
 }
 
 function v7VerificationFamilies(summary, mode) {
+  const host = $('ver-family-chart'), width = Math.max(240, host.clientWidth || 560);
+  const left = Math.min(145, Math.max(114, width * .32)), checkedX = width - 53, flagsX = width - 4;
   const flagKey = mode + '_flags', families = summary.by_family.filter(r => r.id !== 'observed_date');
   const max = Math.max(...families.map(r => r.claims));
-  let body = v7Text(3,18,'Claim family') + v7Text(450,18,'Checked','end') + v7Text(548,18,'Flags','end');
+  let body = v7Text(3,18,'Claim family') + v7Text(checkedX,18,'Checked','end') + v7Text(flagsX,18,'Flags','end');
   families.forEach((r,i) => {
     const y = 44 + 30*i;
-    body += v7Text(3,y,r.label) + v7Line(145,y-4,145+245*r.claims/max,y-4,'#4169E1','',10) + v7Text(450,y,integer(r.claims),'end') + v7Text(548,y,r[flagKey],'end');
+    body += v7Text(3,y,r.label) + v7Line(left,y-4,left+(checkedX-42-left)*r.claims/max,y-4,'#4169E1','',10) + v7Text(checkedX,y,integer(r.claims),'end') + v7Text(flagsX,y,r[flagKey],'end');
   });
-  $('ver-family-chart').innerHTML = v7Svg(560,245,'Checked numerical statements and flags by family',body);
+  host.innerHTML = v7Svg(width,245,'Checked numerical statements and flags by family',body);
   v7PutTable('ver-family-table',['Family','Numerical claims','Held','Flags'],summary.by_family.map(r => [escapeText(r.label),integer(r.claims),integer(r.held),integer(r[flagKey])]));
   const claims = summary.flagged_claims.filter(r => mode === 'strict' || r.relaxed_fail || r.category.startsWith('post_cutoff'));
   const numeric = claims.filter(r => r.category === 'numerical_mismatch'), approx = numeric.filter(r => r.approximate).length;

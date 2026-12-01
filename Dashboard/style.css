@@ -50,6 +50,8 @@ svg text { font-family: Palatino, "Palatino Linotype", "Book Antiqua", serif; }
 .preset-button.is-active, .preset-button[aria-pressed="true"] { border-color: #4169E1; background: #f0f3fe; color: #111; }
 .comparison-workbench { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
 .comparison-main, .comparison-rail, .two-column > *, .chart-wrap { min-width: 0; }
+.legend .constant { border-color: #111; }
+.legend .perfect { border-color: #6b7887; border-top-style: dashed; }
 .comparison-rail { position: sticky; top: 18px; border-left: 1px solid #d4d7dc; padding-left: 20px; }
 .comparison-rail .table-wrap { overflow-x: auto; }
 .quick-stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #d4d7dc; }
@@ -153,3 +155,9 @@ mark.ver-flag-wider, mark.ver-flag-date { background: #f8e4e8; border-bottom: 2p
 .comparison-options > summary, .supplement > summary { font-weight: 700; }
 .comparison-options[open] > summary, .supplement[open] > summary { margin-bottom: 14px; }
 .performance-table .metric-cell { color: inherit; font-weight: inherit; }
+
+@media (max-width: 700px) {
+  .sidebar nav { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 6px; }
+  .sidebar nav button { min-height: 42px; padding: 6px 2px; white-space: normal; font-size: 11px; }
+  #econ-value .chart-svg text, #ver-family-chart .chart-svg text { font-size: 11px; }
+}
