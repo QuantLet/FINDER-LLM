@@ -33,7 +33,9 @@ function v7Interval(lower, upper, scale = 1, digits = 3) {
 }
 
 async function initialiseV7() {
-  [v7.supplements, v7.verSummary] = await Promise.all(['v7_supplements', 'verification_summary'].map(name => readJSON('data/revision/' + name + '.json')));
+  const release = document.querySelector('meta[name="chart-commit"]')?.content;
+  const version = release ? '?v=' + encodeURIComponent(release) : '';
+  [v7.supplements, v7.verSummary] = await Promise.all(['v7_supplements', 'verification_summary'].map(name => readJSON('data/revision/' + name + '.json' + version)));
   const markets = [{id: v7Mean, name: v7Market(v7Mean)}, ...state.index.markets];
   for (const id of ['rev-market', 'excl-market']) setOptions($(id), markets);
   const summary = v7.verSummary;
@@ -46,9 +48,6 @@ async function initialiseV7() {
   }
   document.querySelectorAll('[data-econ-tab]').forEach(button => {
     button.onclick = () => { v7.econTab = button.dataset.econTab; renderEconomicsView().catch(showError); };
-  });
-  document.querySelectorAll('[data-cl]').forEach(button => {
-    button.onclick = () => { $('rev-cl-slider').value = button.dataset.cl; v7RenderValue(); };
   });
   $('rev-market').onchange = $('rev-cl-slider').oninput = v7RenderValue;
   $('paired-metric').onchange = v7RenderPaired;
@@ -197,24 +196,23 @@ function v7CostChart(market, cl) {
   host.onpointerleave = hideTooltip;
 }
 
-function v7Forest(market, cl, rows, intervals) {
+function v7Forest(market, cl, rows) {
   const host = $('rev-forest-chart'), width = Math.max(240, host.clientWidth || 600);
   const left = Math.min(154, Math.max(107, width * .31)), right = width - 58;
-  const values = rows.flatMap(r => intervals ? [r.lower,r.upper] : [r.live]).map(v => 100*v);
+  const values = rows.flatMap(r => [r.selected.value,r.selected.lower,r.selected.upper]).map(v => 100*v);
   const low = Math.min(0,...values), high = Math.max(0,...values);
   const x = v => left + (right-left) * (v-low)/(high-low || 1);
   let body = v7Line(x(0),11,x(0),275,'#111');
   rows.forEach((r,i) => {
-    const y = 22 + 29*i, v = 100*(intervals ? r.estimate : r.live);
+    const {value, lower, upper} = r.selected;
+    const y = 22 + 29*i, v = 100*value;
     const color = r.method === 'supervisor' ? '#4169E1' : '#555F6B';
     const name = v7Model(r.method);
-    const tip = name + ' · ' + fixed(v,2) + '%' + (intervals ? ' · 95% CI ' + v7Interval(r.lower,r.upper,100,2) : '');
+    const tip = name + ' · ' + fixed(v,2) + '% · 95% CI ' + v7Interval(lower,upper,100,2) + '%';
     body += '<g tabindex="0" data-tip="' + escapeText(tip) + '"><title>' + escapeText(tip) + '</title><rect x="0" y="' + (y-12) + '" width="' + width + '" height="27" fill="transparent"/>' + v7Text(3,y+4,name);
-    if (intervals) {
-      body += v7Line(x(100*r.lower),y,x(100*r.upper),y,color,'',2);
-      for (const bound of [r.lower,r.upper]) body += v7Line(x(100*bound),y-4,x(100*bound),y+4,color);
-      body += '<circle cx="' + x(v) + '" cy="' + y + '" r="4" fill="' + color + '"/>';
-    } else body += v7Line(x(0),y,x(v),y,color,'',8);
+    body += v7Line(x(100*lower),y,x(100*upper),y,color,'',2);
+    for (const bound of [lower,upper]) body += v7Line(x(100*bound),y-4,x(100*bound),y+4,color);
+    body += '<circle cx="' + x(v) + '" cy="' + y + '" r="4" fill="' + color + '"/>';
     body += v7Text(width-3,y+4,fixed(v,2),'end') + '</g>';
   });
   const ticks = [0];
@@ -227,23 +225,22 @@ function v7Forest(market, cl, rows, intervals) {
     if (item) showTooltip(escapeText(item.dataset.tip),event); else hideTooltip();
   };
   host.onpointerleave = hideTooltip;
-  $('rev-forest-scope').textContent = v7Market(market) + ' · C/L ' + fixed(cl,2) + (intervals ? ' · 95% stationary bootstrap intervals' : ' · Point estimates');
+  $('rev-forest-scope').textContent = v7Market(market) + ' · C/L ' + fixed(cl,2) + ' · 95% stationary bootstrap intervals';
 }
 
 function v7RenderValue() {
   const market = $('rev-market').value, cl = Number($('rev-cl-slider').value);
   const data = v7.supplements.economic_value;
   const rows = v7PaperOrder.filter(id => id !== 'supervisor');
-  const values = ['supervisor', ...rows].map(method => ({...data.table8.find(r => r.method === method && r.measure === 'value'), live: v7Loss(market,method,cl).value}));
+  const grid = data.model_estimates, ratioIndex = grid.ratios.indexOf(cl);
+  const values = ['supervisor', ...rows].map(method => {
+    const [value, lower, upper] = grid.values[market][method][ratioIndex];
+    return {...data.table8.find(r => r.method === method && r.measure === 'value'), selected: {value, lower, upper}};
+  });
   const delta = method => data.table8.find(r => r.method === method && r.measure === 'supervisor_minus_comparator');
   const percent = v => fixed(100*v,2) + '%';
   const supervisor = values[0], gjr = values.find(r => r.method === 'gjr_garch'), gap = delta(gjr.method);
   $('rev-cl-value').value = fixed(cl,2);
-  document.querySelectorAll('[data-cl]').forEach(button => {
-    const active = Number(button.dataset.cl) === cl;
-    button.classList.toggle('is-active',active);
-    button.setAttribute('aria-pressed',String(active));
-  });
   const ranges = data.positive_value_ranges;
   $('rev-stats').innerHTML = stat('Six-market mean Supervisor REV at C/L 0.10',percent(supervisor.estimate),'95% CI ' + v7Interval(supervisor.lower,supervisor.upper,100,2) + '%')
     + stat('GJR-GARCH at C/L 0.10',percent(gjr.estimate),'Six-market equal-weight mean')
@@ -251,10 +248,10 @@ function v7RenderValue() {
     + stat('Six-market positive overlap',ranges.six_market_overlap.map(v => fixed(v, 4)).join('–'),'Cost / loss ratio');
   $('rev-costloss-scope').textContent = v7Market(market) + ' · Shading marks lower mean loss for the Supervisor than for the best constant action.';
   v7CostChart(market,cl);
-  v7Forest(market,cl,values,market === v7Mean && Math.abs(cl-.10)<1e-6);
+  v7Forest(market,cl,values);
   v7PutTable('rev-table8',['Model','Six-market V (%) at 0.10 [95% CI]','Supervisor − model (pp) [95% CI]','Selected V (%): ' + v7Market(market) + ' at ' + fixed(cl,2)],values.map(r => {
     const d = delta(r.method);
-    return [escapeText(v7Model(r.method)),v7Rank(fixed(100*r.estimate,2),100*r.estimate,values.map(v => 100*v.estimate)) + ' ' + v7Interval(r.lower,r.upper,100,2),r.method === 'supervisor' ? '—' : fixed(100*d.estimate,2) + ' ' + v7Interval(d.lower,d.upper,100,2),v7Rank(fixed(100*r.live,2),100*r.live,values.map(v => 100*v.live))];
+    return [escapeText(v7Model(r.method)),v7Rank(fixed(100*r.estimate,2),100*r.estimate,values.map(v => 100*v.estimate)) + ' ' + v7Interval(r.lower,r.upper,100,2),r.method === 'supervisor' ? '—' : fixed(100*d.estimate,2) + ' ' + v7Interval(d.lower,d.upper,100,2),v7Rank(fixed(100*r.selected.value,2),100*r.selected.value,values.map(v => 100*v.selected.value))];
   }),'performance-table');
   const range = ([a,b]) => '(' + fixed(a,6) + ', ' + fixed(b,6) + ')';
   const marketRows = Object.keys(data.market_counts).map(id => [escapeText(v7Market(id)),...data.cl_sensitivity.ratios.map(c => percent(v7Loss(id,'supervisor',c).value)),range(ranges.by_market[id])]);
