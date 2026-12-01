@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const state = {index: null, view: 'overview', analysis: 'overview', benchmarks: null, comparisonMarket: null, comparisonAll: [], comparisonRows: [], comparisonModels: [], comparisonSelected: [], comparisonPoint: 0, comparisonFilter: null, comparisonBounds: null, comparisonRange: null, agreement: [], agreementAll: [], agreementPoint: 0, monthlyCells: [], popup: null, cache: new Map(), market: null, caseMarket: null, caseDate: null, caseRole: 'decision_supervisor', casePage: 0, caseDates: new Map(), caseMatches: [], timeline: [], point: 0, validRange: null, chartBounds: null, prompts: null, figures: [], loadId: 0};
+const state = {index: null, ready: false, view: 'overview', analysis: 'overview', benchmarks: null, comparisonMarket: null, comparisonAll: [], comparisonRows: [], comparisonModels: [], comparisonSelected: [], comparisonPoint: 0, comparisonFilter: null, comparisonBounds: null, comparisonRange: null, agreement: [], agreementAll: [], agreementPoint: 0, monthlyCells: [], popup: null, cache: new Map(), market: null, caseMarket: null, caseDate: null, caseRole: 'decision_supervisor', casePage: 0, highlightVerification: true, caseVerification: null, caseDates: new Map(), caseMatches: [], timeline: [], point: 0, validRange: null, chartBounds: null, prompts: null, figures: [], loadId: 0};
 const metricNames = {roc_auc: 'ROC AUC', ap: 'Average precision', f1: 'F1 score', mcc: 'MCC'};
 const metricNotes = {roc_auc: 'ROC AUC measures ranking across score thresholds. The chance ranking reference is 0.5.', ap: 'Average precision summarizes precision and recall across score thresholds. It is useful when anomaly dates are rare.', f1: 'F1 balances precision and recall for the saved threshold decisions. Values range from 0 to 1.', mcc: 'Matthews correlation coefficient uses all four outcome counts. Values range from −1 to 1.'};
 const shortRole = {quantitative_expert: 'Quantitative', chart_expert: 'Chart', news_reader: 'News Reader', news_assistant: 'News Assistant', news_expert: 'News Expert', decision_supervisor: 'Supervisor'};
@@ -21,7 +21,8 @@ const badge = label => number(label) === 1 ? '<span class="badge anomaly">Observ
 
 function localPath(path) {
   const url = new URL(path, location.href);
-  if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) throw new Error('A research asset has an invalid path.');
+  const directory = new URL('.', location.href);
+  if (url.origin !== directory.origin || !['http:', 'https:'].includes(url.protocol) || !url.pathname.startsWith(directory.pathname)) throw new Error('A research asset has an invalid path.');
   const chartCommit = document.querySelector('meta[name="chart-commit"]')?.content;
   if (/^[a-f0-9]{40}$/.test(chartCommit || '') && /^charts\/[a-f0-9]{64}\.webp$/.test(path)) return `https://raw.githubusercontent.com/QuantLet/FINDER-LLM/${chartCommit}/Dashboard/${path}`;
   return url.href;
@@ -67,9 +68,11 @@ function setOptions(element, rows, valueKey = 'id', labelKey = 'name') {
 }
 
 async function showView(view, focus = true) {
+  if (!state.ready) { history.replaceState(null, '', '#' + view); return; }
+  ++state.loadId;
   const openAlerts = view === 'alerts';
-  if (openAlerts) { view = 'overview'; $('alert-analysis').open = true; }
-  if (!['overview', 'markets', 'cases', 'library'].includes(view)) view = 'overview';
+  if (openAlerts) { view = 'overview'; $('event-panel').open = true; }
+  if (!['overview', 'markets', 'economics', 'verification', 'cases', 'library'].includes(view)) view = 'overview';
   state.view = view;
   closeDayPopover();
   hideTooltip();
@@ -81,9 +84,11 @@ async function showView(view, focus = true) {
   try {
     if (view === 'overview') await renderComparison();
     if (view === 'markets') await setAnalysis(state.analysis);
+    if (view === 'economics' && typeof renderEconomicsView === 'function') await renderEconomicsView();
+    if (view === 'verification' && typeof renderVerificationView === 'function') await renderVerificationView();
     if (view === 'cases') await renderCases();
     if (view === 'library') await renderGallery();
-    if (openAlerts) $('alert-analysis').scrollIntoView();
+    if (openAlerts && state.view === 'overview') $('event-panel').scrollIntoView();
   } catch (error) { showError(error); }
 }
 
@@ -102,7 +107,7 @@ function renderMetricMatrix() {
   const roles = scoredRoles();
   $('role-matrix').innerHTML = `<table class="matrix-table performance-table"><thead><tr><th scope="col">Market</th>${roles.map(role => `<th scope="col" title="${escapeText(role.name)}">${escapeText(shortRole[role.id] || role.name)}</th>`).join('')}</tr></thead><tbody>${state.index.markets.map(market => `<tr><td><button type="button" class="market-link" data-market="${escapeText(market.id)}" title="${escapeText(market.name)}">${escapeText(marketLabel(market))}</button></td>${roles.map(role => { const value = number(metricFor(market.id, role.id)?.[metric]); const shade = value === null ? 'missing' : performanceClass(value, paperComparison(market).map(row => row[metric === 'roc_auc' ? 'auc' : metric])); return `<td class="${shade}"><button type="button" class="metric-cell" data-market="${escapeText(market.id)}" data-metric-role="${escapeText(role.id)}" aria-label="${escapeText(`${market.name}, ${role.name}, ${metricNames[metric]} ${fixed(value)}. Open score timeline.`)}">${value === null ? '—' : fixed(value)}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
   $('supervisor-metric-label').textContent = `${metricNames[metric]} · Full sample`;
-  const width = 490, height = state.index.markets.length * 40 + 40, left = 115, right = 45, top = 12;
+  const width = Math.min(720, Math.max(340, $('market-bars').clientWidth || 620)), height = state.index.markets.length * 40 + 40, left = 115, right = 45, top = 12;
   const minimum = metric === 'mcc' ? -1 : 0, span = metric === 'mcc' ? 2 : 1;
   const x = value => left + (value - minimum) / span * (width - left - right);
   const ticks = metric === 'mcc' ? [-1, 0, 1] : [0, .5, 1];
@@ -116,6 +121,7 @@ function renderMetricMatrix() {
 
 function renderBenchmark() {
   const market = $('benchmark-market').value;
+  if (typeof renderV7Table2 === 'function' && renderV7Table2(market)) return;
   const rows = state.index.comparison.filter(row => row.market === market);
   $('benchmark-table').innerHTML = rows.length ? table(['Model', 'ROC AUC', 'Average precision', 'F1', 'MCC'], rows.map(row => [escapeText(row.model), ...['auc', 'ap', 'f1', 'mcc'].map(metric => `<span class="${performanceClass(row[metric], rows.map(item => item[metric]))}">${fixed(row[metric])}</span>`)])) : '<p class="empty">No reported comparison is available for this market.</p>';
 }
@@ -160,7 +166,7 @@ function renderTimeline() {
   $('timeline-scope').textContent = rows.length ? `${dateText(rows[0].target_date)} – ${dateText(rows.at(-1).target_date)} · One point per saved target date` : 'No saved dates in this range';
   $('chart-date').max = Math.max(0, rows.length - 1);
   $('chart-date').value = state.point;
-  $('chart-date').disabled = !rows.length;
+  $('chart-date').disabled = $('timeline-summary').disabled = !rows.length;
   drawTimeline();
   renderPoint();
   const counts = {tp: 0, fp: 0, fn: 0, tn: 0};
@@ -171,13 +177,19 @@ function renderTimeline() {
   $('timeline-table').innerHTML = rows.length ? table(['Target date', 'Cutoff', 'Score', 'Threshold', 'Label', 'Prediction'], rows.map(row => [`<button class="market-link" type="button" data-case-date="${escapeText(row.target_date)}">${escapeText(row.target_date)}</button>`, escapeText(row.information_cutoff), fixed(row.scores?.[role], 4), fixed(row.thresholds?.[role], 4), row.label === null ? '—' : escapeText(row.label), row.predictions?.[role] === null || row.predictions?.[role] === undefined ? '—' : escapeText(row.predictions[role])])) : '<p class="empty">No records match this date range.</p>';
 }
 
+function tradingDayAxis(rows, width, left, right) {
+  const innerLeft = left + 10, innerRight = width - right - 10;
+  const slotW = Math.max(1, innerRight - innerLeft) / rows.length;
+  const xs = rows.map((row, i) => rows.length === 1 ? (left + width - right) / 2 : innerLeft + (i + .5) * slotW);
+  return {xs, slotW};
+}
+
 function drawTimeline() {
   const rows = state.timeline, role = $('timeline-role').value;
   if (!rows.length) { $('timeline-chart').innerHTML = '<p class="empty">No saved dates in this range. Choose another range or select Full period.</p>'; return; }
   const width = Math.max(300, $('timeline-chart').clientWidth || 1000), height = 305, left = 42, right = 12, top = 15, bottom = 38;
-  state.chartBounds = {width, left, right};
-  const times = rows.map(row => Date.parse(row.target_date)), first = times[0], span = Math.max(1, times.at(-1) - first);
-  const x = index => rows.length === 1 ? (left + width - right) / 2 : left + (times[index] - first) / span * (width - left - right);
+  state.chartBounds = tradingDayAxis(rows, width, left, right);
+  const x = index => state.chartBounds.xs[index];
   const y = value => top + (1 - value) * (height - top - bottom);
   let scorePath = '', thresholdPath = '', previousThreshold = null, lastScore = null;
   rows.forEach((row, index) => {
@@ -191,7 +203,7 @@ function drawTimeline() {
   [0, .25, .5, .75, 1].forEach(value => { svg += `<line class="chart-grid" x1="${left}" x2="${width - right}" y1="${y(value)}" y2="${y(value)}"></line><text x="${left - 12}" y="${y(value) + 4}" text-anchor="end">${value.toFixed(2)}</text>`; });
   const intervals = width < 500 ? 1 : 3;
   const dateIndices = [...new Set(Array.from({length: intervals + 1}, (_, index) => Math.round(index * (rows.length - 1) / intervals)))];
-  dateIndices.forEach((index, position) => { svg += `<text x="${x(index)}" y="${height - 10}" text-anchor="${position === 0 ? 'start' : position === dateIndices.length - 1 ? 'end' : 'middle'}">${escapeText(dateText(rows[index].target_date))}</text>`; });
+  dateIndices.forEach((index, position) => { svg += `<text x="${x(index)}" y="${height - 10}" text-anchor="${dateIndices.length === 1 ? 'middle' : position === 0 ? 'start' : position === dateIndices.length - 1 ? 'end' : 'middle'}">${escapeText(dateText(rows[index].target_date))}</text>`; });
   svg += `<path class="chart-threshold" d="${thresholdPath}"></path><path class="chart-score" d="${scorePath}"></path>`;
   if (rows.length === 1 && number(rows[0].scores?.[role]) !== null) svg += `<circle class="chart-point" cx="${x(0)}" cy="${y(number(rows[0].scores[role]))}" r="4"></circle>`;
   if (rows.length === 1 && number(rows[0].thresholds?.[role]) !== null) svg += `<line class="chart-threshold" x1="${x(0) - 12}" x2="${x(0) + 12}" y1="${y(number(rows[0].thresholds[role]))}" y2="${y(number(rows[0].thresholds[role]))}"></line>`;
@@ -200,7 +212,7 @@ function drawTimeline() {
   svg += `<line id="chart-cursor" class="chart-cursor" x1="${x(state.point)}" x2="${x(state.point)}" y1="${top}" y2="${height - bottom}"></line></svg>`;
   $('timeline-chart').innerHTML = svg;
   const nearest = event => {
-    const point = svgPoint(event, $('timeline-svg')).x;
+    const point = Math.max(left, Math.min(width - right, svgPoint(event, $('timeline-svg')).x));
     return rows.reduce((closest, row, index) => Math.abs(x(index) - point) < Math.abs(x(closest) - point) ? index : closest, 0);
   };
   $('timeline-svg').addEventListener('pointermove', event => {
@@ -230,10 +242,13 @@ function renderPoint() {
   $('chart-date-label').textContent = row.target_date;
   $('chart-date').setAttribute('aria-valuetext', `${dateText(row.target_date)}, risk score ${fixed(row.scores?.[role], 4)}`);
   const cursor = $('chart-cursor');
-  if (cursor) { const first = Date.parse(state.timeline[0].target_date), last = Date.parse(state.timeline.at(-1).target_date); const {width, left, right} = state.chartBounds; const x = state.timeline.length === 1 ? (left + width - right) / 2 : left + (Date.parse(row.target_date) - first) / Math.max(1, last - first) * (width - left - right); cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); }
+  if (cursor) { const x = state.chartBounds.xs[state.point]; cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); }
 }
 
-async function openCase(market, date) {
+async function openCase(market, date, options = {}) {
+  if (options.scrollToField) state.highlightVerification = true;
+  if (options.role || options.scrollToField) state.caseRole = options.role || 'decision_supervisor';
+  $('case-verification-filter').value = 'all';
   $('case-market').value = market;
   $('case-search').value = '';
   $('case-outcome').value = 'all';
@@ -242,6 +257,16 @@ async function openCase(market, date) {
   state.casePage = 0;
   state.caseMarket = null;
   await showView('cases');
+  if (options.scrollToField && state.view === 'cases' && state.caseDate === date && state.caseMarket === market) {
+    const field = $('agent-output')?.querySelector(`[data-report-field="${CSS.escape(options.scrollToField)}"]`);
+    const target = [...(field?.querySelectorAll('[data-ver-idx]') || [])].find(item => item.dataset.verMetric === options.metric && item.dataset.verStart === String(options.start) && item.dataset.verStatus.startsWith('flag_')) || field;
+    if (target) {
+      for (let node = target; node; node = node.parentElement) if (node.tagName === 'DETAILS') node.open = true;
+      if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'center'});
+    }
+  }
 }
 
 async function renderCases(reset = false) {
@@ -249,11 +274,14 @@ async function renderCases(reset = false) {
   $('case-status').hidden = false;
   $('case-status').textContent = 'Loading saved case reports…';
   try {
-    const data = await loadMarket(market);
+    const verificationFilter = $('case-verification-filter').value;
+    const [data, verification] = await Promise.all([loadMarket(market), typeof getVerificationMarket === 'function' ? getVerificationMarket(market) : null]);
     if (loadId !== state.loadId) return;
+    state.caseVerification = verification;
     const query = $('case-search').value.trim().toLowerCase(), outcome = $('case-outcome').value;
     const dateQuery = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(query);
-    state.caseMatches = data.records.filter(row => (outcome === 'all' || outcome === 'missing' && number(row.label) === null || String(row.label) === outcome) && (!query || (dateQuery ? row.target_date.startsWith(query) : JSON.stringify(row.agents.map(agent => agent.output)).toLowerCase().includes(query))));
+    const records = verificationFilter === 'all' ? data.records : typeof filterCasesByVerification === 'function' ? filterCasesByVerification(data.records, market, verificationFilter) : [];
+    state.caseMatches = records.filter(row => (outcome === 'all' || outcome === 'missing' && number(row.label) === null || String(row.label) === outcome) && (!query || (dateQuery ? row.target_date.startsWith(query) : JSON.stringify(row.agents.map(agent => agent.output)).toLowerCase().includes(query))));
     if (reset || state.caseMarket !== market) state.casePage = 0;
     if (!state.caseMatches.some(row => row.target_date === state.caseDate)) {
       const preferred = state.caseDates.get(market) || (market === '^GSPC' && !query && outcome === 'all' ? '2025-04-03' : null);
@@ -268,10 +296,20 @@ async function renderCases(reset = false) {
   } finally { if (loadId === state.loadId) $('case-status').hidden = true; }
 }
 
+function caseVerificationIndicator(date) {
+  const day = state.caseVerification?.days[date];
+  if (!day) return '';
+  const [, held, strict, wider] = day[1];
+  const dot = color => `<svg width="7" height="7" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3" fill="${color}"></circle></svg>`;
+  if (wider) return `<span class="event-label">${dot('#B43C4B')} ${wider} flag${wider === 1 ? '' : 's'}</span>`;
+  if (strict) return `<span>${dot('#A16A74')} ${strict} strict</span>`;
+  return `<span>${held ? held + ' held' : 'No flags or holds'}</span>`;
+}
+
 function renderCaseList() {
   const start = state.casePage * 12;
   $('case-count').textContent = integer(state.caseMatches.length);
-  $('case-list').innerHTML = state.caseMatches.length ? state.caseMatches.slice(start, start + 12).map(row => `<button type="button" class="case-row" data-select-case="${escapeText(row.target_date)}" aria-pressed="${row.target_date === state.caseDate}"><strong>${escapeText(dateText(row.target_date))}</strong><span class="${number(row.label) === 1 ? 'event-label' : ''}">${number(row.label) === 1 ? 'Observed anomaly' : number(row.label) === 0 ? 'No observed anomaly' : 'No saved label'} · ${fixed(row.scores?.decision_supervisor, 3)}</span></button>`).join('') : '<p class="empty">No matching cases.</p>';
+  $('case-list').innerHTML = state.caseMatches.length ? state.caseMatches.slice(start, start + 12).map(row => `<button type="button" class="case-row" data-select-case="${escapeText(row.target_date)}" aria-pressed="${row.target_date === state.caseDate}"><strong>${escapeText(dateText(row.target_date))}</strong><span class="${number(row.label) === 1 ? 'event-label' : ''}">${number(row.label) === 1 ? 'Observed anomaly' : number(row.label) === 0 ? 'No observed anomaly' : 'No saved label'} · ${fixed(row.scores?.decision_supervisor, 3)}</span>${caseVerificationIndicator(row.target_date)}</button>`).join('') : '<p class="empty">No matching cases.</p>';
   $('case-page').textContent = state.caseMatches.length ? `${state.casePage + 1} / ${Math.ceil(state.caseMatches.length / 12)}` : '0 / 0';
   $('case-prev').disabled = state.casePage === 0;
   $('case-next').disabled = start + 12 >= state.caseMatches.length;
@@ -282,15 +320,48 @@ function appendMaskedText(element, text) {
   parts.forEach((part, index) => { if (index) { const mask = document.createElement('span'); mask.className = 'masked'; mask.textContent = '[...]'; element.append(mask); } element.append(document.createTextNode(part)); });
 }
 
-function renderValue(value, depth = 0) {
+const verificationMarkClasses = {pass: 'pass', held_approx: 'held', held_rounded: 'held', flag_strict: 'flag-strict', flag_wider: 'flag-wider', flag_date_completion: 'flag-date', flag_date_outcome: 'flag-date'};
+
+function renderValue(value, depth = 0, fieldPath = '', verSpansByField = null) {
   const container = document.createElement('div');
   container.className = 'report-content';
   if (value === null || value === undefined) { const paragraph = document.createElement('p'); paragraph.textContent = 'Not available in this saved record.'; container.append(paragraph); return container; }
-  if (typeof value !== 'object') { const paragraph = document.createElement('p'); appendMaskedText(paragraph, String(value)); container.append(paragraph); return container; }
+  if (typeof value !== 'object') {
+    const paragraph = document.createElement('p'), text = String(value);
+    const spans = [...(verSpansByField?.get(fieldPath)?.inline || [])].sort((a, b) => a.start - b.start);
+    let offset = 0;
+    for (const span of spans) {
+      if (span.start < offset || span.len <= 0 || span.start + span.len > text.length) continue;
+      appendMaskedText(paragraph, text.slice(offset, span.start));
+      const mark = document.createElement('mark');
+      mark.className = 'ver-mark ver-' + verificationMarkClasses[span.status];
+      mark.tabIndex = state.highlightVerification ? 0 : -1;
+      mark.dataset.verField = fieldPath;
+      mark.dataset.verIdx = span.index;
+      mark.dataset.verMetric = span.metric;
+      mark.dataset.verStart = span.start;
+      mark.dataset.verStatus = span.status;
+      mark.setAttribute('aria-label', [span.metric, verificationStatusLabels[span.status], span.detail].join('. '));
+      offset = span.start + span.len;
+      mark.textContent = text.slice(span.start, offset);
+      paragraph.append(mark);
+    }
+    appendMaskedText(paragraph, text.slice(offset));
+    container.append(paragraph);
+    return container;
+  }
   if (Array.isArray(value)) {
     if (!value.length) { const paragraph = document.createElement('p'); paragraph.textContent = 'No items in this saved field.'; container.append(paragraph); return container; }
     const list = document.createElement('ol');
-    value.forEach((item, index) => { const entry = document.createElement('li'); if (typeof item !== 'object' || item === null) appendMaskedText(entry, String(item ?? 'Not available')); else if (depth > 1) { const detail = document.createElement('details'); const title = document.createElement('summary'); title.textContent = `Item ${index + 1}`; detail.append(title, renderValue(item, depth + 1)); entry.append(detail); } else entry.append(renderValue(item, depth + 1)); list.append(entry); });
+    value.forEach((item, index) => {
+      const entry = document.createElement('li'), rendered = renderValue(item, depth + 1, `${fieldPath}.${index}`, verSpansByField);
+      if (depth > 1 && item && typeof item === 'object') {
+        const detail = document.createElement('details'), title = document.createElement('summary');
+        title.textContent = `Item ${index + 1}`;
+        detail.append(title, rendered); entry.append(detail);
+      } else entry.append(rendered);
+      list.append(entry);
+    });
     container.append(list);
     return container;
   }
@@ -298,7 +369,32 @@ function renderValue(value, depth = 0) {
     const field = document.createElement(depth > 1 && item && typeof item === 'object' ? 'details' : 'div');
     field.className = 'report-field';
     const heading = document.createElement(field.tagName === 'DETAILS' ? 'summary' : 'h4'); heading.textContent = humanKey(key);
-    field.append(heading, renderValue(item, depth + 1)); container.append(field);
+    const path = fieldPath ? fieldPath + '.' + key : key;
+    field.dataset.reportField = path;
+    const whole = verSpansByField?.get(path)?.wholeField || [];
+    if (whole.length) {
+      const badge = document.createElement('span'), flags = whole.filter(span => span.status.startsWith('flag_')).length;
+      const held = whole.filter(span => span.status.startsWith('held_')).length;
+      badge.className = 'ver-field-badge';
+      badge.textContent = [whole.length + ' checked', flags && flags + (flags === 1 ? ' flag' : ' flags'), held && held + ' held'].filter(Boolean).join(' · ');
+      const details = document.createElement('details'), summary = document.createElement('summary'), list = document.createElement('ul');
+      summary.append('Checks in withheld field · ', badge);
+      for (const span of whole) {
+        const item = document.createElement('li'), label = document.createElement('span');
+        label.className = 'ver-status ver-' + verificationMarkClasses[span.status];
+        label.textContent = verificationStatusLabels[span.status];
+        item.dataset.verIdx = span.index;
+        item.dataset.verMetric = span.metric;
+        item.dataset.verStart = span.start;
+        item.dataset.verStatus = span.status;
+        item.append(label, ' · ' + span.metric + ' · ' + span.detail);
+        list.append(item);
+      }
+      details.append(summary, list);
+      field.append(heading, details);
+    }
+    if (!heading.parentNode) field.append(heading);
+    field.append(renderValue(item, depth + 1, path, verSpansByField)); container.append(field);
   });
   return container;
 }
@@ -308,8 +404,22 @@ async function renderCaseDetail() {
   if (!record) { $('case-detail').innerHTML = '<div class="panel empty">No case matches these filters. Clear the search or choose another outcome.</div>'; return; }
   if (!record.agents.some(agent => agent.id === state.caseRole)) state.caseRole = record.agents[0]?.id;
   const agent = record.agents.find(item => item.id === state.caseRole), recordMarket = state.caseMarket;
-  $('case-detail').innerHTML = `<section class="panel"><div class="case-heading"><div><h2>${escapeText(dateText(record.target_date))}</h2><p>${escapeText(marketInfo(state.caseMarket).name)} · Previous trading session close · ${escapeText(record.information_cutoff_utc)}</p></div>${badge(record.label)}</div><div class="case-scores">${scoredRoles().map(role => `<div class="case-score"><span>${escapeText(shortRole[role.id] || role.name)}</span><strong>${fixed(record.scores?.[role.id], 4)}</strong><span>Threshold ${fixed(record.thresholds?.[role.id], 4)}</span></div>`).join('')}</div></section><section class="panel"><div class="role-tabs" role="group" aria-label="Read a role report">${record.agents.map(item => `<button type="button" data-role="${escapeText(item.id)}" aria-pressed="${item.id === state.caseRole}">${escapeText(shortRole[item.id] || item.name)}</button>`).join('')}</div><div class="agent-meta"><h3>${escapeText(agent?.name || 'Saved role')}</h3><span class="model-tag">${escapeText(agent?.model || 'Model not recorded')}</span></div><div id="agent-output"></div><details class="agent-details"><summary>Read the role prompt</summary><p id="prompt-note" class="hint"></p><div id="agent-prompts"></div></details><details class="agent-details"><summary>Inspect the masked input</summary><p class="hint">Private values are shown as <code>[...]</code>.</p><pre id="agent-input"></pre></details></section><section class="panel"><div class="section-header"><div><h2>Saved input charts</h2><p>Three input charts captured for this target date.</p></div></div><div id="case-charts" class="input-chart-grid"></div></section>`;
-  $('agent-output').append(renderValue(agent?.output || {}));
+  $('case-detail').innerHTML = `<section class="panel"><div class="case-heading"><div><h2>${escapeText(dateText(record.target_date))}</h2><p>${escapeText(marketInfo(state.caseMarket).name)} · Previous trading session close · ${escapeText(record.information_cutoff_utc)}</p></div>${badge(record.label)}</div><div class="case-scores">${scoredRoles().map(role => `<div class="case-score"><span>${escapeText(shortRole[role.id] || role.name)}</span><strong>${fixed(record.scores?.[role.id], 4)}</strong><span>Threshold ${fixed(record.thresholds?.[role.id], 4)}</span></div>`).join('')}</div></section><div id="case-ver-strip"></div><section class="panel"><div class="role-tabs" role="group" aria-label="Read a role report">${record.agents.map(item => `<button type="button" data-role="${escapeText(item.id)}" aria-pressed="${item.id === state.caseRole}">${escapeText(shortRole[item.id] || item.name)}</button>`).join('')}</div><div class="agent-meta"><h3>${escapeText(agent?.name || 'Saved role')}</h3><span class="model-tag">${escapeText(agent?.model || 'Model not recorded')}</span></div><div id="agent-output"></div><details class="agent-details"><summary>Read the role prompt</summary><p id="prompt-note" class="hint"></p><div id="agent-prompts"></div></details><details class="agent-details"><summary>Inspect the masked input</summary><p class="hint">Private values are shown as <code>[...]</code>.</p><pre id="agent-input"></pre></details></section><section class="panel"><div class="section-header"><div><h2>Saved input charts</h2><p>Three input charts captured for this target date.</p></div></div><div id="case-charts" class="input-chart-grid"></div></section>`;
+  const verDay = typeof getDayVerification === 'function' ? getDayVerification(recordMarket, record.target_date) : null;
+  const fields = agent?.id === 'decision_supervisor' ? verDay?.byField : null;
+  if (fields) verDay.allSpans.forEach((span, index) => { span.index = index; });
+  const output = $('agent-output');
+  output.classList.toggle('ver-highlights-off', !state.highlightVerification);
+  output.append(renderValue(agent?.output || {}, 0, '', fields));
+  if (typeof renderCaseVerificationStrip === 'function') renderCaseVerificationStrip(record, recordMarket, verDay);
+  for (const type of ['pointerover', 'focusin', 'click']) output.addEventListener(type, event => {
+    const mark = event.target.closest('mark.ver-mark');
+    if (!mark || !state.highlightVerification || typeof showVerificationMarkTooltip !== 'function') return;
+    const span = verDay.allSpans[Number(mark.dataset.verIdx)];
+    showVerificationMarkTooltip(span, event);
+  });
+  output.addEventListener('pointerout', hideTooltip);
+  output.addEventListener('focusout', hideTooltip);
   appendCaseAudit(record, recordMarket).catch(showError);
   $('agent-input').textContent = JSON.stringify(agent?.input ?? null, null, 2);
   const charts = record.charts || [];
@@ -328,7 +438,7 @@ async function renderGallery() {
   if (!state.figures.length) state.figures = await readJSON('data/revision/figures.json');
   const group = $('figure-filter').value;
   const figures = state.figures.map((figure, index) => ({...figure, index})).filter(figure => group === 'all' || figure.category === group);
-  $('figure-gallery').innerHTML = figures.map(figure => `<button type="button" class="figure-card" data-figure="${figure.index}"><img src="${escapeText(localPath(figure.file + '?v=' + figure.sha256))}" alt="${escapeText(figure.display_name)}" loading="lazy"><span class="figure-label"><strong>${escapeText(figure.display_name)}</strong><small>${{method: 'Method', results: 'Results', inputs: 'Input example'}[figure.category]}</small></span></button>`).join('');
+  $('figure-gallery').innerHTML = figures.map(figure => `<button type="button" class="figure-card" data-figure="${figure.index}"><img src="${escapeText(localPath(figure.file + '?v=' + figure.sha256))}" alt="${escapeText(figure.display_name)}" loading="lazy"><span class="figure-label"><strong>${escapeText(figure.display_name)}</strong><small>${figure.caption ? escapeText(figure.caption) : {method: 'Method', results: 'Results', inputs: 'Input example'}[figure.category]}</small></span></button>`).join('');
 }
 
 function openFigure(src, title, caption = 'Saved research image. The original file is unchanged.') {
@@ -346,7 +456,7 @@ function svgPoint(event, svg) {
 }
 
 function floatAt(element, event) {
-  const target = event?.target?.closest?.('button, input') || event?.currentTarget || $('main');
+  const target = event?.target?.closest?.('button, input, mark.ver-mark') || event?.currentTarget || $('main');
   const anchor = target.getBoundingClientRect();
   const pointer = typeof event?.clientX === 'number' && (event.clientX || event.clientY);
   const x = pointer ? event.clientX : anchor.left + anchor.width / 2;
@@ -413,11 +523,13 @@ function closeDayPopover(returnFocus = false) {
 
 async function setAnalysis(mode) {
   const controls = {overview: 'timeline-market', timeline: 'timeline-market', agreement: 'agreement-market', monthly: 'monthly-market'};
-  if (state.analysis !== mode) $(controls[mode]).value = $(controls[state.analysis]).value;
+  if (state.analysis !== mode && controls[mode] && controls[state.analysis]) $(controls[mode]).value = $(controls[state.analysis]).value;
   state.analysis = mode;
   closeDayPopover(); hideTooltip(); $('error').hidden = true;
   document.querySelectorAll('.analysis-view').forEach(view => { view.hidden = view.id !== `analysis-${mode}`; });
   document.querySelectorAll('[data-analysis]').forEach(button => button.setAttribute('aria-pressed', button.dataset.analysis === mode ? 'true' : 'false'));
+  if (mode === 'overview') renderMetricMatrix();
+  if (mode === 'charts' && typeof renderChartDesign === 'function') await renderChartDesign();
   if (mode === 'timeline') await renderMarket();
   if (mode === 'agreement') await renderAgreement();
   if (mode === 'monthly') await renderMonthly();
@@ -426,6 +538,8 @@ async function setAnalysis(mode) {
 async function renderAgreement() {
   closeDayPopover(); hideTooltip();
   const market = $('agreement-market').value, loadId = ++state.loadId;
+  state.agreementAll = [];
+  filterAgreement();
   $('agreement-chart').innerHTML = '<p class="loading" role="status">Loading saved score pairs…</p>';
   const data = await loadMarket(market);
   if (loadId !== state.loadId) return;
@@ -540,9 +654,13 @@ function comparisonValue(value, model, scale = $('comparison-scale').value) {
   return mean === null || sd === null || sd <= 0 ? null : (raw - mean) / sd;
 }
 
-async function renderComparison(reset = false) {
+async function renderComparison(reset = false, april = false) {
   const market = $('comparison-market').value, loadId = ++state.loadId;
   closeDayPopover(); hideTooltip(); $('error').hidden = true;
+  if (state.comparisonMarket !== market) {
+    for (const id of ['alerts-market', 'ranking-market', 'policy-market', 'ops-market']) $(id).value = market;
+    if ($('event-panel').open) renderAlerts(true).catch(showError);
+  }
   $('comparison-status').hidden = false;
   $('comparison-status').textContent = 'Loading saved model scores…';
   try {
@@ -551,32 +669,34 @@ async function renderComparison(reset = false) {
     await prepareRevisionComparison(data, market, loadId);
     if (loadId !== state.loadId) return;
     const first = data.records[0]?.target_date || '', last = data.records.at(-1)?.target_date || '';
-    if (state.comparisonMarket !== market || reset) {
+    if (state.comparisonMarket !== market || reset || april) {
       const initial = state.comparisonMarket === null && market === '^GSPC' && !reset;
-      $('comparison-start').value = initial ? '2025-04-01' : first;
-      $('comparison-end').value = initial ? '2025-04-14' : last;
+      $('comparison-start').value = initial || april ? '2025-04-01' : first;
+      $('comparison-end').value = initial || april ? '2025-04-14' : last;
       state.comparisonFilter = null; state.comparisonPoint = 0;
-    }
-    if (state.comparisonMarket !== market) {
-      $('alerts-market').value = $('ranking-market').value = market;
-      if ($('ranking-panel').open) renderRanking();
-      if ($('alert-analysis').open) renderAlerts(true).catch(showError);
     }
     state.comparisonMarket = market;
     $('comparison-start').min = $('comparison-end').min = first;
     $('comparison-start').max = $('comparison-end').max = last;
     let start = $('comparison-start').value, end = $('comparison-end').value;
-    if (start > end) {
+    if (start && end && start > end) {
       const previous = state.comparisonRange;
       $('comparison-start').value = previous?.market === market ? previous.start : first;
       $('comparison-end').value = previous?.market === market ? previous.end : last;
       throw new Error('The start date must be on or before the end date. The previous valid range has been restored.');
     }
     state.comparisonRange = {market, start, end};
+    for (const [id, active] of [['comparison-reset', (!start || start === first) && (!end || end === last)], ['comparison-april', market === '^GSPC' && start === '2025-04-01' && end === '2025-04-14']]) {
+      $(id).classList.toggle('is-active', active);
+      $(id).setAttribute('aria-pressed', String(active));
+    }
     state.comparisonRows = state.comparisonAll.filter(row => (!start || row.target_date >= start) && (!end || row.target_date <= end));
     renderComparisonSample();
     $('comparison-title').textContent = `${marketLabel(marketInfo(market))} · ${$('comparison-scale').value === 'raw' ? 'Raw scores' : 'Paper z-scores'}`;
     const rows = state.comparisonRows, anomalies = rows.filter(row => number(row.label) === 1).length;
+    const counts = decisionCounts(rows, 'decision_supervisor');
+    const stats = [['Target dates', rows.length], ['Observed anomalies', anomalies], ['Supervisor alerts', counts.tp + counts.fp], ['Detected (TP) / Missed (FN)', counts.tp + ' / ' + counts.fn]];
+    $('comparison-quick-stats').innerHTML = '<div class="quick-stats-grid">' + stats.map(([label, value]) => `<div class="quick-stat"><span>${label}</span><strong>${value}</strong></div>`).join('') + '</div>';
     $('comparison-scope').textContent = rows.length ? `${dateText(rows[0].target_date)} – ${dateText(rows.at(-1).target_date)} · ${rows.length} target dates · ${anomalies} observed anomalies` : 'No saved target dates in this range';
     $('comparison-scale-note').textContent = $('comparison-scale').value === 'raw' ? 'LLM outputs are uncalibrated risk scores. New baseline decisions are available under the common policies.' : 'Retrospective display only: z = (score − full-period mean) / population standard deviation. Date filters do not refit these constants or alter model inputs.';
 
@@ -590,7 +710,7 @@ async function renderComparison(reset = false) {
 
 function renderComparisonOutcomes() {
   const rows = state.comparisonRows;
-  $('comparison-confusion').innerHTML = `<table class="confusion-table"><thead><tr><th scope="col">Model</th>${['tp', 'fn', 'fp', 'tn'].map(key => `<th scope="col" class="outcome-${key}" title="${escapeText(outcomeNames[key])}">${key.toUpperCase()}</th>`).join('')}</tr></thead><tbody>${state.comparisonModels.map(model => `<tr><td>${comparisonNames[model.id]}</td>${['tp', 'fn', 'fp', 'tn'].map(key => { const n = rows.filter(row => decisionOutcome(row.label, row.models[model.id]?.prediction) === key).length; return `<td class="outcome-${key}"><button type="button" class="outcome-cell" data-outcome-model="${model.id}" data-outcome="${key}" aria-pressed="${state.comparisonFilter?.model === model.id && state.comparisonFilter?.outcome === key}" aria-label="${comparisonNames[model.id]}, ${outcomeNames[key]}, ${n} dates. Filter dates.">${n}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
+  $('comparison-confusion').innerHTML = `<table class="confusion-table"><thead><tr><th scope="col">Model</th>${['tp', 'fn', 'fp', 'tn'].map(key => `<th scope="col" class="outcome-${key}" title="${escapeText(outcomeNames[key])}">${key.toUpperCase()}</th>`).join('')}</tr></thead><tbody>${state.comparisonModels.map(model => `<tr><td>${escapeText(comparisonNames[model.id])}</td>${['tp', 'fn', 'fp', 'tn'].map(key => { const n = rows.filter(row => decisionOutcome(row.label, row.models[model.id]?.prediction) === key).length; return `<td class="outcome-${key}"><button type="button" class="outcome-cell" data-outcome-model="${escapeText(model.id)}" data-outcome="${key}" aria-pressed="${state.comparisonFilter?.model === model.id && state.comparisonFilter?.outcome === key}" aria-label="${escapeText(comparisonNames[model.id])}, ${outcomeNames[key]}, ${n} dates. Filter dates.">${n}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 function filterComparisonDates() {
@@ -603,7 +723,7 @@ function filterComparisonDates() {
   $('comparison-matches').innerHTML = filter ? state.comparisonSelected.map(row => `<button type="button" data-comparison-case="${row.target_date}">${escapeText(dateText(row.target_date))}</button>`).join('') || '<p class="hint">No dates match this outcome in the selected range.</p>' : '';
   $('comparison-date').max = Math.max(0, state.comparisonSelected.length - 1);
   $('comparison-date').value = state.comparisonPoint;
-  $('comparison-date').disabled = $('comparison-summary').disabled = !state.comparisonSelected.length;
+  $('comparison-date').disabled = $('comparison-summary').disabled = $('comparison-open-case').disabled = !state.comparisonSelected.length;
   drawComparison(); renderComparisonPoint();
 }
 
@@ -624,34 +744,40 @@ function comparisonDomain() {
 function drawComparison() {
   const rows = state.comparisonRows;
   if (!rows.length) { $('comparison-chart').innerHTML = '<p class="empty">No saved dates in this range.</p>'; return; }
-  const width = Math.max(290, $('comparison-chart').clientWidth), left = 46, right = 10, top = 8, panelHeight = width < 500 ? 142 : 120, gap = 13;
-  const lane = top + state.comparisonModels.length * (panelHeight + gap) + 19, height = lane + 55, first = Date.parse(rows[0].target_date), last = Date.parse(rows.at(-1).target_date);
-  const x = date => rows.length === 1 ? (left + width-right)/2 : left + (Date.parse(date)-first)/Math.max(1,last-first)*(width-left-right);
+  const width = Math.max(290, $('comparison-chart').clientWidth), left = 46, right = 10, top = 8;
+  const headerH = 20, plotH = width < 500 ? 116 : 104, gap = 14, blockH = headerH + plotH + gap;
+  const lane = top + state.comparisonModels.length * blockH + 19, height = lane + (width < 500 ? 74 : 55);
+  const {xs, slotW} = tradingDayAxis(rows, width, left, right);
+  const xByDate = new Map(rows.map((row, i) => [row.target_date, xs[i]]));
+  state.comparisonBounds = {width, left, right, xByDate};
+  const x = date => xByDate.get(date);
+  const bands = xs.map(center => [center - slotW / 2, center + slotW / 2]);
+  const cursorSegment = (y1, y2) => `<line class="chart-cursor comparison-cursor-seg" x1="${left}" x2="${left}" y1="${y1}" y2="${y2}"></line>`;
   const [low, high] = comparisonDomain();
-  const y = (value, panel) => top + panel * (panelHeight + gap) + (high-value)/(high-low)*panelHeight;
-  state.comparisonBounds = {width, left, right, first, last, top, bottom: lane+18, single: rows.length === 1};
+  const y = (value, panel) => top + panel * blockH + headerH + (high - value) / (high - low) * plotH;
   const tickStep = Math.max(1, Math.ceil((high-low)/4));
   const ticks = $('comparison-scale').value === 'raw' ? [0, .5, 1] : Array.from({length: Math.floor(high/tickStep)-Math.ceil(low/tickStep)+1}, (_, i) => (Math.ceil(low/tickStep)+i)*tickStep);
   let svg = `<svg id="comparison-svg" class="chart-svg interactive-chart" tabindex="0" viewBox="0 0 ${width} ${height}" role="img" aria-label="Aligned model score panels and a shared observed outcome lane. Arrow keys select dates. Enter opens a day summary."><title>Saved model scores, thresholds, and observed outcomes</title>`;
   state.comparisonModels.forEach((model, panel) => {
-    const panelTop = top + panel * (panelHeight+gap);
-    rows.forEach((row,index) => { if (number(row.label)!==1) return; const before=index ? (x(rows[index-1].target_date)+x(row.target_date))/2 : left, after=index<rows.length-1 ? (x(rows[index+1].target_date)+x(row.target_date))/2 : width-right; svg += `<rect x="${before}" y="${panelTop}" width="${Math.max(.8,after-before)}" height="${panelHeight}" fill="#B43C4B" opacity=".055"></rect>`; });
+    const blockTop = top + panel * blockH, plotTop = blockTop + headerH;
+    rows.forEach((row,index) => { if (number(row.label)!==1) return; const [before, after] = bands[index]; svg += `<rect x="${before}" y="${plotTop}" width="${after-before}" height="${plotH}" fill="#B43C4B" opacity=".055"></rect>`; });
     ticks.forEach(value => { svg += `<line x1="${left-4}" x2="${left}" y1="${y(value,panel)}" y2="${y(value,panel)}" stroke="#111"></line><text x="${left-8}" y="${y(value,panel)+4}" text-anchor="end">${$('comparison-scale').value==='raw' ? value.toFixed(1) : value}</text>`; });
     if (low < 0 && high > 0) svg += `<line x1="${left}" x2="${width-right}" y1="${y(0,panel)}" y2="${y(0,panel)}" stroke="#b5bcc5" stroke-width=".6"></line>`;
     let scorePath='',thresholdPath='',previousScore=null,previousThreshold=null;
     rows.forEach(row => { const values=row.models[model.id], score=comparisonValue(values?.score,model), threshold=comparisonValue(values?.threshold,model); if(score!==null) scorePath+=`${previousScore===null?'M':'L'}${x(row.target_date)},${y(score,panel)} `; previousScore=score; if(threshold!==null) thresholdPath+=previousThreshold===null?`M${x(row.target_date)},${y(threshold,panel)} `:`H${x(row.target_date)}V${y(threshold,panel)} `; previousThreshold=threshold; });
     svg+=`<path d="${thresholdPath}" class="chart-threshold"></path><path d="${scorePath}" fill="none" stroke="${model.id==='decision_supervisor'?'#4169E1':'#555F6B'}" stroke-width="1.5"></path>`;
-    rows.forEach(row => { const score=comparisonValue(row.models[model.id]?.score,model), outcome=decisionOutcome(row.label,row.models[model.id]?.prediction); if(score===null)return; const px=x(row.target_date),py=y(score,panel); if(outcome!=='tn'||rows.length<=40)svg+=outcomeMarker(outcome,px,py,rows.length<=40?4:2.6,model.id==='decision_supervisor'?'#4169E1':'#555F6B'); if(state.comparisonFilter?.model===model.id&&outcome===state.comparisonFilter.outcome)svg+=`<circle cx="${px}" cy="${py}" r="6" fill="none" stroke="#111" stroke-width="1"></circle>`; if(rows.length===1 && comparisonValue(row.models[model.id]?.threshold,model)!==null){ svg+=`<line class="chart-threshold" x1="${px-12}" x2="${px+12}" y1="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}" y2="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}"></line>`; } });
-    svg+=`<rect class="chart-spine" x="${left}" y="${panelTop}" width="${width-left-right}" height="${panelHeight}"></rect><rect x="${left+5}" y="${panelTop+3}" width="${model.id==='lstm_news'?147:153}" height="18" fill="white" opacity=".95"></rect><text class="comparison-model" x="${left+8}" y="${panelTop+16}">${comparisonNames[model.id]}</text>`;
+    rows.forEach(row => { const score=comparisonValue(row.models[model.id]?.score,model), outcome=decisionOutcome(row.label,row.models[model.id]?.prediction); if(score===null)return; const px=x(row.target_date),py=y(score,panel); if(!outcome && rows.length===1)svg+=`<circle class="chart-point" cx="${px}" cy="${py}" r="4"></circle>`; if(outcome!=='tn'||rows.length<=40)svg+=outcomeMarker(outcome,px,py,rows.length<=40?4:2.6,model.id==='decision_supervisor'?'#4169E1':'#555F6B'); if(state.comparisonFilter?.model===model.id&&outcome===state.comparisonFilter.outcome)svg+=`<circle cx="${px}" cy="${py}" r="6" fill="none" stroke="#111" stroke-width="1"></circle>`; if(rows.length===1 && comparisonValue(row.models[model.id]?.threshold,model)!==null){ svg+=`<line class="chart-threshold" x1="${px-12}" x2="${px+12}" y1="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}" y2="${y(comparisonValue(row.models[model.id]?.threshold,model),panel)}"></line>`; } });
+    svg+=`<rect class="chart-spine" x="${left}" y="${plotTop}" width="${width-left-right}" height="${plotH}"></rect>${cursorSegment(plotTop, plotTop + plotH)}<text class="comparison-model" x="${left}" y="${blockTop+14}">${escapeText(comparisonNames[model.id])}</text>`;
   });
-  svg+=`<text x="${left}" y="${lane-6}" font-weight="700">Observed outcome</text>${width>=500 ? `<rect x="${width-right-238}" y="${lane-14}" width="6" height="9" fill="#B43C4B"></rect><text x="${width-right-227}" y="${lane-6}">Anomaly</text><rect x="${width-right-149}" y="${lane-14}" width="6" height="9" fill="#89929D"></rect><text x="${width-right-138}" y="${lane-6}">No observed anomaly</text>` : ''}`;
-  rows.forEach((row,index)=>{const before=index?(x(rows[index-1].target_date)+x(row.target_date))/2:left,after=index<rows.length-1?(x(rows[index+1].target_date)+x(row.target_date))/2:width-right;svg+=`<rect x="${before}" y="${lane}" width="${Math.max(.8,after-before)}" height="18" fill="${number(row.label)===1?'#B43C4B':number(row.label)===0?'#e1e3e6':'white'}"></rect>`;});
+  const legendX = width < 500 ? left : width - right - 238, legendY = width < 500 ? lane + 36 : lane - 6;
+  svg+=`<text x="${left}" y="${lane-6}" font-weight="700">Observed outcome</text><rect x="${legendX}" y="${legendY-8}" width="6" height="9" fill="#B43C4B"></rect><text x="${legendX+11}" y="${legendY}">Anomaly</text><rect x="${legendX+89}" y="${legendY-8}" width="6" height="9" fill="#e1e3e6"></rect><text x="${legendX+100}" y="${legendY}">No observed anomaly</text>`;
+  rows.forEach((row,index)=>{const [before, after] = bands[index];svg+=`<rect x="${before}" y="${lane}" width="${after-before}" height="18" fill="${number(row.label)===1?'#B43C4B':number(row.label)===0?'#e1e3e6':'white'}"></rect>`;});
   svg+=`<rect class="chart-spine" x="${left}" y="${lane}" width="${width-left-right}" height="18"></rect>`;
   const tickCount=rows.length<=12&&width>700?rows.length:width<500?2:4;
-  [...new Set(Array.from({length:tickCount},(_,i)=>Math.round(i*(rows.length-1)/Math.max(1,tickCount-1))))].forEach((index,i,all)=>{svg+=`<text x="${x(rows[index].target_date)}" y="${height-10}" text-anchor="${i===0?'start':i===all.length-1?'end':'middle'}">${escapeText(rows.length<=12 ? dateText(rows[index].target_date).replace(/ \d{4}$/, '') : dateText(rows[index].target_date))}</text>`;});
-  svg+=`<line id="comparison-cursor" class="chart-cursor" x1="${left}" x2="${left}" y1="${top}" y2="${lane+18}"></line></svg>`;
+  [...new Set(Array.from({length:tickCount},(_,i)=>Math.round(i*(rows.length-1)/Math.max(1,tickCount-1))))].forEach((index,i,all)=>{const anchor=rows.length<=12?'middle':i===0?'start':i===all.length-1?'end':'middle';svg+=`<text x="${x(rows[index].target_date)}" y="${height-10}" text-anchor="${anchor}">${escapeText(rows.length<=12 ? dateText(rows[index].target_date).replace(/ \d{4}$/, '') : dateText(rows[index].target_date))}</text>`;});
+  svg+=`${cursorSegment(lane, lane + 18)}</svg>`;
   $('comparison-chart').innerHTML=svg;
-  const nearest=event=>{const point=svgPoint(event,$('comparison-svg')).x,selected=state.comparisonSelected;return selected.reduce((best,row,index)=>Math.abs(x(row.target_date)-point)<Math.abs(x(selected[best].target_date)-point)?index:best,0);};
+  const nearest=event=>{const point=Math.max(left,Math.min(width-right,svgPoint(event,$('comparison-svg')).x)),selected=state.comparisonSelected;return selected.reduce((best,row,index)=>Math.abs(x(row.target_date)-point)<Math.abs(x(selected[best].target_date)-point)?index:best,0);};
   $('comparison-svg').addEventListener('pointermove',event=>{if(state.popup||!state.comparisonSelected.length)return;const row=state.comparisonSelected[nearest(event)];moveComparisonCursor(row);showComparisonTooltip(row,event);});
   $('comparison-svg').addEventListener('pointerleave',()=>{hideTooltip();if(!state.popup)renderComparisonPoint();});
   $('comparison-svg').addEventListener('click',event=>{if(!state.comparisonSelected.length)return;state.comparisonPoint=nearest(event);$('comparison-date').value=state.comparisonPoint;renderComparisonPoint();showComparisonPopover(state.comparisonSelected[state.comparisonPoint],event);});
@@ -659,10 +785,11 @@ function drawComparison() {
 }
 
 function moveComparisonCursor(row) {
-  const cursor=$('comparison-cursor');if(!cursor)return;
-  cursor.style.display=row?'':'none';if(!row)return;
-  const b=state.comparisonBounds,x=b.single?(b.left+b.width-b.right)/2:b.left+(Date.parse(row.target_date)-b.first)/Math.max(1,b.last-b.first)*(b.width-b.left-b.right);
-  cursor.setAttribute('x1',x);cursor.setAttribute('x2',x);
+  const x = state.comparisonBounds?.xByDate.get(row?.target_date);
+  document.querySelectorAll('.comparison-cursor-seg').forEach(cursor => {
+    cursor.style.display = x === undefined ? 'none' : '';
+    if (x !== undefined) { cursor.setAttribute('x1', x); cursor.setAttribute('x2', x); }
+  });
 }
 
 function comparisonTable(row, scale = $('comparison-scale').value) {
@@ -701,12 +828,12 @@ function drawDistributions() {
   $('comparison-distributions').innerHTML=groups.map(({model,groups})=>{
     const width=330,height=220,left=43,right=12,top=12,bottom=43,plotWidth=width-left-right,plotHeight=height-top-bottom;
     const x=value=>left+(value-low)/(high-low)*plotWidth,y=value=>top+(1-value/ymax)*plotHeight;
-    let svg=`<svg class="chart-svg interactive-chart" data-distribution-model="${model.id}" tabindex="0" viewBox="0 0 ${width} ${height}" role="img" aria-label="${comparisonNames[model.id]} score distribution. Use left and right arrows to inspect the 16 score bins."><title>${comparisonNames[model.id]}: scores by observed outcome</title>`;
+    let svg=`<svg class="chart-svg interactive-chart" data-distribution-model="${escapeText(model.id)}" tabindex="0" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeText(comparisonNames[model.id])} score distribution. Use left and right arrows to inspect the 16 score bins."><title>${escapeText(comparisonNames[model.id])}: scores by observed outcome</title>`;
     [0,ymax/2,ymax].forEach(value=>{svg+=`<text x="${left-7}" y="${y(value)+4}" text-anchor="end">${(value*100).toFixed(0)}%</text>`;});
     [low,(low+high)/2,high].forEach(value=>{svg+=`<text x="${x(value)}" y="${height-25}" text-anchor="middle">${value.toFixed(1)}</text>`;});
     groups.forEach(group=>{if(!group.n)return;let path=`M${left},${y(0)}`;group.shares.forEach((value,index)=>{const bx=left+index/group.shares.length*plotWidth,bx2=left+(index+1)/group.shares.length*plotWidth;path+=`H${bx}V${y(value)}H${bx2}`;});path+=`V${y(0)}`;svg+=`<path d="${path}" fill="none" stroke="${group.label===1?'#B43C4B':'#555F6B'}" stroke-width="1.7"${group.label===0?' stroke-dasharray="5 2"':''}><title>${group.label===1?'Observed anomaly':'No observed anomaly'}: n=${group.n}</title></path>`;});
     svg+=`<rect class="distribution-bin-focus" x="${left}" y="${top}" width="${plotWidth/16}" height="${plotHeight}" fill="#4169E1" opacity="0"></rect><rect class="chart-spine" x="${left}" y="${top}" width="${plotWidth}" height="${plotHeight}"></rect><text x="${left+plotWidth/2}" y="${height-5}" text-anchor="middle">${raw?'Raw score':'Paper z-score'}</text></svg>`;
-    return `<figure><figcaption>${comparisonNames[model.id]}</figcaption><p class="distribution-count">Anomaly n = ${groups[1].n}${groups[1].n?'':' (no saved scores)'} · No anomaly n = ${groups[0].n}${groups[0].n?'':' (no saved scores)'}</p>${svg}</figure>`;
+    return `<figure><figcaption>${escapeText(comparisonNames[model.id])}</figcaption><p class="distribution-count">Anomaly n = ${groups[1].n}${groups[1].n?'':' (no saved scores)'} · No anomaly n = ${groups[0].n}${groups[0].n?'':' (no saved scores)'}</p>${svg}</figure>`;
   }).join('');
   document.querySelectorAll('[data-distribution-model]').forEach(svg => {
     const item = groups.find(group => group.model.id === svg.dataset.distributionModel), bins = 16, left = 43, plotWidth = 275;
@@ -717,7 +844,7 @@ function drawDistributions() {
       const focus = svg.querySelector('.distribution-bin-focus'); focus.setAttribute('x', left + selected/bins*plotWidth); focus.setAttribute('opacity', '.10');
       const interval = `${fixed(start, 4)} ≤ ${raw ? 'score' : 'z'} ${selected === bins-1 ? '≤' : '<'} ${fixed(end, 4)}`;
       const groupRows = item.groups.map(group => [group.label === 1 ? 'Observed anomaly' : 'No observed anomaly', `${group.counts[selected]} / ${group.n}`, group.n ? `${(group.shares[selected]*100).toFixed(2)}%` : 'No saved scores']);
-      showTooltip(`<strong>${comparisonNames[item.model.id]}</strong><p>${escapeText(interval)}</p>${table(['Outcome group', 'Bin count / n', 'Group share'], groupRows, 'comparison-selected-table')}`, event);
+      showTooltip(`<strong>${escapeText(comparisonNames[item.model.id])}</strong><p>${escapeText(interval)}</p>${table(['Outcome group', 'Bin count / n', 'Group share'], groupRows, 'comparison-selected-table')}`, event);
       svg.setAttribute('aria-label', `${comparisonNames[item.model.id]}, ${interval}. ${groupRows.map(row => row.join(', ')).join('. ')}. Left and right arrows change bins.`);
     };
     svg.addEventListener('pointermove', event => { if (!state.popup) preview(Math.floor((svgPoint(event, svg).x-left)/plotWidth*bins), event); });
@@ -746,8 +873,10 @@ async function initialise() {
     const comparisons = [...new Set(state.index.comparison.map(row => row.market))].map(name => ({id: name, name}));
     setOptions($('benchmark-market'), comparisons);
     await initialiseRevision();
+    if (typeof initialiseV7 === 'function') await initialiseV7();
     renderOverview();
 
+    state.ready = true;
     $('load-status').hidden = true;
     await showView(location.hash.slice(1) || 'overview', false);
   } catch (error) { $('load-status').hidden = true; if (location.protocol === 'file:') error = new Error('Open this dashboard through a local web server. From the repository root, run python -m http.server 8765 and open http://localhost:8765/Dashboard/.'); showError(error); }
@@ -756,7 +885,11 @@ async function initialise() {
 $('comparison-market').addEventListener('change', () => renderComparison().catch(showError));
 ['comparison-start', 'comparison-end', 'comparison-scale'].forEach(id => $(id).addEventListener('change', () => renderComparison().catch(showError)));
 $('comparison-reset').addEventListener('click', () => renderComparison(true).catch(showError));
-$('comparison-april').addEventListener('click', () => { $('comparison-market').value = '^GSPC'; state.comparisonMarket = '^GSPC'; $('comparison-start').value = '2025-04-01'; $('comparison-end').value = '2025-04-14'; $('comparison-scale').value = 'raw'; state.comparisonFilter = null; state.comparisonPoint = 0; renderComparison().catch(showError); });
+$('comparison-april').addEventListener('click', () => { $('comparison-market').value = '^GSPC'; $('comparison-scale').value = 'raw'; renderComparison(false, true).catch(showError); });
+$('comparison-open-case').addEventListener('click', () => {
+  const selected = state.comparisonSelected[state.comparisonPoint];
+  if (selected) openCase(state.comparisonMarket, selected.target_date, {role: 'decision_supervisor'});
+});
 $('comparison-date').addEventListener('input', () => { closeDayPopover(); hideTooltip(); state.comparisonPoint = Number($('comparison-date').value); renderComparisonPoint(); });
 $('comparison-date').addEventListener('keydown', event => { if (event.key === 'Enter') showComparisonPopover(state.comparisonSelected[state.comparisonPoint], event); });
 $('comparison-summary').addEventListener('click', event => showComparisonPopover(state.comparisonSelected[state.comparisonPoint], event));
@@ -785,7 +918,7 @@ document.addEventListener('pointerdown', event => { if (state.popup && !$('day-p
 document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeDayPopover(true); hideTooltip(); } });
 window.addEventListener('scroll', hideTooltip, {capture: true, passive: true});
 
-document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => { if (state.index) showView(button.dataset.view); }));
+document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 $('overview-metric').addEventListener('change', renderMetricMatrix);
 $('benchmark-market').addEventListener('change', renderBenchmark);
 $('role-matrix').addEventListener('click', event => { const button = event.target.closest('[data-market]'); if (button) { $('timeline-market').value = button.dataset.market; if (button.dataset.metricRole) $('timeline-role').value = button.dataset.metricRole; state.market = null; state.analysis = 'timeline'; showView('markets'); } });
@@ -797,7 +930,7 @@ $('reset-dates').addEventListener('click', () => renderMarket(true).catch(showEr
 $('chart-date').addEventListener('input', () => { closeDayPopover(); hideTooltip(); state.point = Number($('chart-date').value); renderPoint(); });
 $('view-markets').addEventListener('click', event => { const button = event.target.closest('[data-case-date]'); if (button) openCase(state.market, button.dataset.caseDate); });
 $('case-market').addEventListener('change', () => { state.caseDate = state.caseDates.get($('case-market').value) || null; renderCases(true).catch(showError); });
-$('case-outcome').addEventListener('change', () => renderCases(true).catch(showError));
+for (const id of ['case-outcome', 'case-verification-filter']) $(id).addEventListener('change', () => renderCases(true).catch(showError));
 let searchTimer;
 $('case-search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => renderCases(true).catch(showError), 180); });
 document.querySelectorAll('[data-paper-case]').forEach(button => button.addEventListener('click', () => openCase('^GSPC', button.dataset.paperCase)));
@@ -806,15 +939,20 @@ $('case-prev').addEventListener('click', () => { state.casePage -= 1; renderCase
 $('case-next').addEventListener('click', () => { state.casePage += 1; renderCaseList(); });
 $('case-detail').addEventListener('click', event => {
   const roleButton = event.target.closest('[data-role]');
-  if (roleButton) { state.caseRole = roleButton.dataset.role; renderCaseDetail().catch(showError); return; }
+  if (roleButton) {
+    state.caseRole = roleButton.dataset.role;
+    renderCaseDetail().catch(showError);
+    $('case-detail').querySelector('[data-role][aria-pressed="true"]')?.focus({preventScroll: true});
+    return;
+  }
   const chartButton = event.target.closest('[data-chart-index]');
   if (chartButton) { const record = state.caseMatches.find(row => row.target_date === state.caseDate), chart = record.charts[Number(chartButton.dataset.chartIndex)]; openFigure(chart.src, `${record.target_date} · ${chart.title || 'Input chart'}`, 'Input chart captured for this target date.'); }
 });
 $('figure-filter').addEventListener('change', () => renderGallery().catch(showError));
-$('figure-gallery').addEventListener('click', event => { const button = event.target.closest('[data-figure]'); if (button) { const figure = state.figures[Number(button.dataset.figure)]; openFigure(figure.file + '?v=' + figure.sha256, figure.display_name, figure.public_redaction || ''); } });
+$('figure-gallery').addEventListener('click', event => { const button = event.target.closest('[data-figure]'); if (button) { const figure = state.figures[Number(button.dataset.figure)]; openFigure(figure.file + '?v=' + figure.sha256, figure.display_name, [figure.caption, figure.public_redaction].filter(Boolean).join(' ')); } });
 $('figure-close').addEventListener('click', () => $('figure-dialog').close());
 $('figure-dialog').addEventListener('click', event => { if (event.target === $('figure-dialog')) { const rect = event.target.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close(); } });
 let resizeTimer;
-window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'overview' && state.comparisonRows.length) { drawComparison(); renderComparisonPoint(); drawDistributions(); } if (state.view === 'markets') { closeDayPopover(); hideTooltip(); if (state.analysis === 'timeline' && state.timeline.length) { drawTimeline(); renderPoint(); } if (state.analysis === 'agreement') drawAgreement(); } }, 120); });
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (state.view === 'overview') { if (state.comparisonRows.length) { drawComparison(); renderComparisonPoint(); drawDistributions(); } if ($('event-panel').open) renderAlerts().catch(showError); } if (state.view === 'markets') { closeDayPopover(); hideTooltip(); if (state.analysis === 'overview') renderMetricMatrix(); if (state.analysis === 'timeline' && state.timeline.length) { drawTimeline(); renderPoint(); } if (state.analysis === 'agreement') drawAgreement(); } }, 120); });
 window.addEventListener('hashchange', () => { if (state.index) showView(location.hash.slice(1), false); });
 initialise();
